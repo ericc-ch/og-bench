@@ -27,22 +27,19 @@ interface Engine {
 const ENGINES: readonly Engine[] = [
   { id: "chromium", name: "Chromium", role: "reference" },
   { id: "tinybrowser", name: "tinybrowser", role: "subject" },
-  { id: "takumi", name: "Takumi", role: "other" },
   { id: "takumi-nocache", name: "Takumi", role: "other" },
   { id: "satori", name: "Satori", role: "other" },
-  { id: "vercel-og", name: "@vercel/og", role: "other" },
-  { id: "cf-wasm-og", name: "@cf-wasm/og", role: "other" },
-  { id: "next-og", name: "next/og", role: "other" },
 ];
 
-const FIDELITY_ENGINES = ["tinybrowser", "takumi", "satori"] as const;
+const FIDELITY_ENGINES = ["tinybrowser", "takumi-nocache", "satori"] as const;
 const FIGURE_WIDTH = 1200;
 const FIGURE_HEIGHT = 900;
 const DEMO_ENGINES = ["chromium", "tinybrowser", "takumi", "satori"] as const;
 
-const USAGE = `Usage: bun run build.ts --run DIR --out DIR [--gallery DIR --demo-tinybrowser LABEL]
+const USAGE = `Usage: bun run build.ts --run DIR --cold DIR --out DIR [--gallery DIR --demo-tinybrowser LABEL]
 
   --run DIR               bench results directory (summary.json, png/, fidelity/)
+  --cold DIR              summarized cold run covering every card
   --out DIR               where figures are written
   --gallery DIR           demo gallery directory (demos/runner output)
   --demo-tinybrowser TEXT the tinybrowser build the gallery used, shown on demo figures
@@ -56,6 +53,7 @@ Needs CHROMIUM_EXECUTABLE_PATH to screenshot the figures.`;
 
 interface Options {
   readonly run: string;
+  readonly cold: string;
   readonly out: string;
   readonly gallery: string | null;
   readonly demoTinybrowser: string | null;
@@ -81,9 +79,10 @@ function parseOptions(argv: readonly string[]): Options {
     flags.set(flag.slice(2), value);
   }
   const run = flags.get("run");
+  const cold = flags.get("cold");
   const out = flags.get("out");
-  if (run === undefined || out === undefined) {
-    throw new Error(`--run and --out are required\n\n${USAGE}`);
+  if (run === undefined || cold === undefined || out === undefined) {
+    throw new Error(`--run, --cold and --out are required\n\n${USAGE}`);
   }
   const gallery = flags.get("gallery") ?? null;
   const demoTinybrowser = flags.get("demo-tinybrowser") ?? null;
@@ -99,7 +98,7 @@ function parseOptions(argv: readonly string[]): Options {
     }
     bidi = { before: resolve(before), after: resolve(after), beforeName, afterName, title };
   }
-  return { run: resolve(run), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser, bidi };
+  return { run: resolve(run), cold: resolve(cold), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser, bidi };
 }
 
 interface Stat {
@@ -111,10 +110,6 @@ interface Summary {
   readonly generatedAt: string;
   readonly environment: { readonly host: { readonly cpuModel: string; readonly platform: string } };
   readonly infos: readonly { readonly engine: string; readonly version: string }[];
-  readonly warm: {
-    readonly groups: readonly { readonly engine: string; readonly card: string; readonly samples: number; readonly wallMs: Stat }[];
-    readonly relativeP50: readonly { readonly engine: string; readonly geometricMeanRatio: number }[];
-  };
   readonly cold: {
     readonly groups: readonly { readonly engine: string; readonly card: string | null; readonly samples: number; readonly firstRenderWallMs: Stat }[];
   };
@@ -145,8 +140,7 @@ function versioned(summary: Summary, id: string): string {
   if (id === "chromium") {
     return "Chromium (Playwright)";
   }
-  const suffix = id === "takumi-nocache" ? ", cache off" : "";
-  return `${engine(id).name} ${info.version}${suffix}`;
+  return `${engine(id).name} ${info.version}`;
 }
 
 function escapeHtml(text: string): string {
@@ -201,6 +195,9 @@ body { font-family: Geist, sans-serif; color: var(--text-primary); }
 h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.025em; }
 .subtitle { margin: 10px 0 0; font-size: 19px; line-height: 1.45; color: var(--text-secondary); max-width: 1080px; }
 .chart { margin-top: 30px; }
+.preview { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.preview img { display: block; width: 560px; border-radius: 8px; border: 1px solid var(--tile-border); }
+.preview span { font-size: 15px; line-height: 1.5; color: var(--text-secondary); text-align: center; }
 .note { margin-top: auto; padding-top: 16px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
 svg text { font-family: Geist, sans-serif; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; margin-top: 22px; }
@@ -305,62 +302,50 @@ function sourceNote(summary: Summary, run: string, extra: string): string {
   return `${extra}og-bench <code>${escapeHtml(basename(run))}</code>, ${date}. Local <code>wrangler dev</code> (workerd) on ${escapeHtml(summary.environment.host.cpuModel)}; Chromium via Playwright on the same machine.`;
 }
 
-function relativeFigure(summary: Summary, run: string): string {
-  const rows = ENGINES.map((entry) => {
-    const ratio = summary.warm.relativeP50.find((relative) => relative.engine === entry.id);
-    if (ratio === undefined) {
-      throw new Error(`no ratio for ${entry.id}`);
-    }
-    return { label: versioned(summary, entry.id), value: ratio.geometricMeanRatio, valueLabel: `${ratio.geometricMeanRatio.toFixed(2)}×`, role: entry.role };
-  }).sort((left, right) => left.value - right.value);
-  const max = Math.max(...rows.map((row) => row.value));
-  const samples = summary.warm.groups[0]?.samples ?? 0;
-  return frame(
-    "Warm render time, relative to Chromium",
-    `Geometric mean over six cards of each engine's median end-to-end request time, divided by Chromium's. Lower is faster. ${samples} timed requests per card after warmup.`,
-    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: max * 1.04, reference: { value: 1, label: "Chromium = 1.00×" }, showLabels: true })}</div>`,
-    sourceNote(summary, run, "Time is client wall time from request sent to last PNG byte. "),
-  );
+const COLD_SUBTITLE = "Takumi runs with its renderer cache off. Chromium is a local Playwright browser launched with the process, not a Worker.";
+
+function coldGroup(cold: Summary, id: string, card: string) {
+  const group = cold.cold.groups.find((candidate) => candidate.engine === id && candidate.card === card);
+  if (group === undefined) {
+    throw new Error(`no cold group ${id}/${card}`);
+  }
+  return group;
 }
 
-function cardFigures(summary: Summary, run: string): Map<string, string> {
+function cardFigures(summary: Summary, cold: Summary, run: string, coldRun: string): Map<string, string> {
   const figures = new Map<string, string>();
   for (const card of CARDS) {
     const rows = ENGINES.map((entry) => {
-      const group = summary.warm.groups.find((candidate) => candidate.engine === entry.id && candidate.card === card);
-      if (group === undefined) {
-        throw new Error(`no warm group ${entry.id}/${card}`);
-      }
-      return { label: versioned(summary, entry.id), value: group.wallMs.p50, valueLabel: ms(group.wallMs.p50), role: entry.role };
+      const group = coldGroup(cold, entry.id, card);
+      return { label: versioned(summary, entry.id), value: group.firstRenderWallMs.p50, valueLabel: ms(group.firstRenderWallMs.p50), role: entry.role };
     });
-    const samples = summary.warm.groups.find((group) => group.card === card)?.samples ?? 0;
+    const samples = coldGroup(cold, "tinybrowser", card).samples;
+    const preview = `<div class="preview"><img src="file://${join(run, "png", "chromium", `${card}.png`)}"><span>The card every engine renders, as Chromium draws it. 1200×630.</span></div>`;
     figures.set(
       `perf-card-${card}`,
       frame(
-        `Warm render time: the “${card}” card`,
-        `Median end-to-end request time over ${samples} timed requests. Lower is faster.`,
-        `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-        sourceNote(summary, run, ""),
+        `Cold render time: the “${card}” card`,
+        `Median time to the first PNG from a freshly started engine, over ${samples} fresh processes. Lower is faster. ${COLD_SUBTITLE}`,
+        `${preview}<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
+        sourceNote(cold, coldRun, "Time is client wall time from request sent to last PNG byte. "),
       ),
     );
   }
   return figures;
 }
 
-function coldFigure(summary: Summary, run: string): string {
-  const rows = ENGINES.filter((entry) => entry.id !== "chromium").map((entry) => {
-    const group = summary.cold.groups.find((candidate) => candidate.engine === entry.id && candidate.card === null);
-    if (group === undefined) {
-      throw new Error(`no cold group ${entry.id}`);
-    }
-    return { label: versioned(summary, entry.id), value: group.firstRenderWallMs.p50, valueLabel: ms(group.firstRenderWallMs.p50), role: entry.role };
+function coldFigure(summary: Summary, cold: Summary, coldRun: string): string {
+  const rows = ENGINES.map((entry) => {
+    const medians = CARDS.map((card) => coldGroup(cold, entry.id, card).firstRenderWallMs.p50);
+    const mean = Math.exp(medians.reduce((total, value) => total + Math.log(value), 0) / medians.length);
+    return { label: versioned(summary, entry.id), value: mean, valueLabel: ms(mean), role: entry.role };
   });
-  const samples = summary.cold.groups.find((group) => group.card === null)?.samples ?? 0;
+  const samples = coldGroup(cold, "tinybrowser", "text").samples;
   return frame(
-    "First render after a cold start",
-    `Median time from the worker accepting connections to the first PNG, over ${samples} fresh <code>wrangler dev</code> processes per engine. Chromium is left out: it is not a worker.`,
+    "Cold render time, all six cards",
+    `Geometric mean over six cards of the median time to the first PNG from a freshly started engine, ${samples} fresh processes per card. Lower is faster. ${COLD_SUBTITLE}`,
     `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-    sourceNote(summary, run, ""),
+    sourceNote(cold, coldRun, "Time is client wall time from request sent to last PNG byte. "),
   );
 }
 
@@ -459,7 +444,7 @@ async function fidelityFigures(summary: Summary, run: string, out: string): Prom
     }
     figures.set(
       `fidelity-${card}`,
-      frame(`Fidelity: the “${card}” card`, key, `<div class="grid2">${tiles.join("")}</div>`, sourceNote(summary, run, "Satori 0.29-based packages score the same as Satori 0.32. ")),
+      frame(`Fidelity: the “${card}” card`, key, `<div class="grid2">${tiles.join("")}</div>`, sourceNote(summary, run, "")),
     );
   }
   return figures;
@@ -477,7 +462,7 @@ function heatColor(ratio: number, theme: Theme): { background: string; ink: stri
 }
 
 function fidelityOverview(summary: Summary, run: string, theme: Theme): string {
-  const ids = ENGINES.filter((entry) => entry.id !== "chromium" && entry.id !== "takumi-nocache").map((entry) => entry.id);
+  const ids = FIDELITY_ENGINES;
   const head = `<tr><th></th>${CARDS.map((card) => `<th>${card}</th>`).join("")}</tr>`;
   const body = ids
     .map((id) => {
@@ -492,7 +477,7 @@ function fidelityOverview(summary: Summary, run: string, theme: Theme): string {
     .join("");
   return frame(
     "Pixels that differ from Chromium",
-    "Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. Darker is further from Chromium. Takumi with its cache off renders identically to Takumi and is omitted.",
+    "Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. Darker is further from Chromium.",
     `<table class="heat"><thead>${head}</thead><tbody>${body}</tbody></table>`,
     sourceNote(summary, run, ""),
   );
@@ -632,16 +617,16 @@ async function main(): Promise<void> {
     throw new Error("CHROMIUM_EXECUTABLE_PATH is required");
   }
   const summary = JSON.parse(await readFile(join(options.run, "summary.json"), "utf8")) as Summary;
+  const cold = JSON.parse(await readFile(join(options.cold, "summary.json"), "utf8")) as Summary;
   await mkdir(options.out, { recursive: true });
   const assets = resolve(import.meta.dir, "..", "assets");
 
   const themed = new Map<string, (theme: Theme) => string>([
-    ["perf-relative", () => relativeFigure(summary, options.run)],
-    ["perf-cold", () => coldFigure(summary, options.run)],
+    ["perf-cold", () => coldFigure(summary, cold, options.cold)],
     ["bundle-size", () => sizeFigure(summary, options.run)],
     ["fidelity-overview", (theme) => fidelityOverview(summary, options.run, theme)],
   ]);
-  for (const [name, html] of cardFigures(summary, options.run)) {
+  for (const [name, html] of cardFigures(summary, cold, options.run, options.cold)) {
     themed.set(name, () => html);
   }
   for (const [name, html] of await fidelityFigures(summary, options.run, options.out)) {

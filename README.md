@@ -157,13 +157,20 @@ Results go to `results/<timestamp>/` as JSON plus a generated report.
 
 ## Figures
 
-`figures/build.ts` renders the blog figures from a results directory (and,
-optionally, a demo gallery) into light and dark PNGs at 2x:
+`figures/build.ts` renders the blog figures from a results directory, a cold
+run over every card (and, optionally, a demo gallery) into light and dark PNGs
+at 2x. Figures compare four engines: Chromium, tinybrowser, Takumi with its
+renderer cache off (`takumi-nocache`), and Satori. Speed figures use cold first
+renders only:
 
 ```sh
-cd figures
-CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --out ../results/figures \
-  --gallery ../results/gallery5 --demo-tinybrowser "tinybrowser main (b48346d)"
+cd runner/bench
+bun run bench.ts cold --engines chromium,tinybrowser,takumi-nocache,satori \
+  --cards all --repeats 10 --out ../../results/run5-cold
+bun run bench.ts summarize ../../results/run5-cold
+cd ../../figures
+CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --cold ../results/run5-cold \
+  --out ../results/figures --gallery ../results/gallery5 --demo-tinybrowser "tinybrowser main (b48346d)"
 ```
 
 Fidelity overlays reuse the fidelity comparison settings (pixelmatch threshold
