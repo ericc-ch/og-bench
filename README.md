@@ -140,12 +140,13 @@ Chromium first as the reference, labeled with its wall time.
 
 - **Warm latency** (headline): after warmup, N requests per card with a fresh
   `n`, engines interleaved per round. End-to-end client time: request sent
-  to last PNG byte read. Reports per card p50, p95, min, max, and the
+  to last PNG byte read. Reports per card p50, p90, p95, p99, min, max, and the
   geometric mean across cards of each engine's p50 relative to Chromium.
 - **Cold start**: a fresh engine process. Readiness is a TCP connect to the
   port, never an HTTP request, so the first request the worker ever sees is
-  `/render`. Reports that first request's end-to-end time. Local
-  `wrangler dev` is not a Cloudflare edge cold start.
+  `/render`. Reports spawn to the first PNG, so runtime boot and the first
+  render both count. Workers run on bare workerd; a local start is not a
+  Cloudflare edge cold start.
 - **Fidelity**: per card, the PNG rendered with one fixed `n` compared with
   Chromium's PNG for the same `n`: pixel mismatch ratio with anti-aliased
   pixels counted, SSIM, and a diff image.
@@ -157,20 +158,28 @@ Results go to `results/<timestamp>/` as JSON plus a generated report.
 
 ## Figures
 
-`figures/build.ts` renders the blog figures from a results directory, a cold
-run over every card (and, optionally, a demo gallery) into light and dark PNGs
-at 2x. Figures compare five engines: Chromium, tinybrowser, Takumi with its
-renderer cache off (`takumi-nocache`), Satori 0.32, and @vercel/og (Satori 0.29
-with an older resvg; same pixels, faster blur). Speed figures use cold first
-renders only:
+`figures/build.ts` renders the blog figures into light and dark PNGs at 2x
+from three inputs: a results directory with fidelity, PNGs and bundle sizes
+(`--run`), a warm and cold run over every card (`--speed`), and optionally a
+demo gallery. Figures compare five engines: Chromium, tinybrowser, Takumi with
+its renderer cache off (`takumi-nocache`), Satori 0.32, and @vercel/og (Satori
+0.29 with an older resvg; same pixels, faster blur).
+
+Speed follows Vercel's OG launch post, which reported p90 and p99 latency
+against a Chromium baseline that paid its own startup. Workers run their
+`wrangler deploy --dry-run` bundle on bare workerd (no `wrangler dev` proxy),
+warm results report p50, p90 and p99 over 200 requests, and cold is spawn to
+the first PNG, so Chromium's browser launch and each Worker's runtime boot and
+wasm load all count:
 
 ```sh
 cd runner/bench
-bun run bench.ts cold --engines chromium,tinybrowser,takumi-nocache,satori,vercel-og \
-  --cards all --repeats 10 --out ../../results/run6-cold
-bun run bench.ts summarize ../../results/run6-cold
+E=chromium,tinybrowser,takumi-nocache,satori,vercel-og
+bun run bench.ts warm --engines $E --cards all --runs 200 --out ../../results/run7
+bun run bench.ts cold --engines $E --cards all --repeats 20 --out ../../results/run7
+bun run bench.ts summarize ../../results/run7
 cd ../../figures
-CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --cold ../results/run6-cold \
+CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --speed ../results/run7 \
   --out ../results/figures --gallery ../results/gallery5 --demo-tinybrowser "tinybrowser main (b48346d)"
 ```
 

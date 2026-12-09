@@ -37,10 +37,10 @@ const FIGURE_WIDTH = 1200;
 const FIGURE_HEIGHT = 900;
 const DEMO_ENGINES = ["chromium", "tinybrowser", "takumi", "satori"] as const;
 
-const USAGE = `Usage: bun run build.ts --run DIR --cold DIR --out DIR [--gallery DIR --demo-tinybrowser LABEL]
+const USAGE = `Usage: bun run build.ts --run DIR --speed DIR --out DIR [--gallery DIR --demo-tinybrowser LABEL]
 
   --run DIR               bench results directory (summary.json, png/, fidelity/)
-  --cold DIR              summarized cold run covering every card
+  --speed DIR             summarized warm + cold run on bare workerd, every card
   --out DIR               where figures are written
   --gallery DIR           demo gallery directory (demos/runner output)
   --demo-tinybrowser TEXT the tinybrowser build the gallery used, shown on demo figures
@@ -54,7 +54,7 @@ Needs CHROMIUM_EXECUTABLE_PATH to screenshot the figures.`;
 
 interface Options {
   readonly run: string;
-  readonly cold: string;
+  readonly speed: string;
   readonly out: string;
   readonly gallery: string | null;
   readonly demoTinybrowser: string | null;
@@ -80,10 +80,10 @@ function parseOptions(argv: readonly string[]): Options {
     flags.set(flag.slice(2), value);
   }
   const run = flags.get("run");
-  const cold = flags.get("cold");
+  const speed = flags.get("speed");
   const out = flags.get("out");
-  if (run === undefined || cold === undefined || out === undefined) {
-    throw new Error(`--run, --cold and --out are required\n\n${USAGE}`);
+  if (run === undefined || speed === undefined || out === undefined) {
+    throw new Error(`--run, --speed and --out are required\n\n${USAGE}`);
   }
   const gallery = flags.get("gallery") ?? null;
   const demoTinybrowser = flags.get("demo-tinybrowser") ?? null;
@@ -99,20 +99,23 @@ function parseOptions(argv: readonly string[]): Options {
     }
     bidi = { before: resolve(before), after: resolve(after), beforeName, afterName, title };
   }
-  return { run: resolve(run), cold: resolve(cold), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser, bidi };
+  return { run: resolve(run), speed: resolve(speed), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser, bidi };
 }
 
 interface Stat {
   readonly p50: number;
-  readonly p95: number;
+  readonly p99: number;
 }
 
 interface Summary {
   readonly generatedAt: string;
   readonly environment: { readonly host: { readonly cpuModel: string; readonly platform: string } };
   readonly infos: readonly { readonly engine: string; readonly version: string }[];
+  readonly warm: {
+    readonly groups: readonly { readonly engine: string; readonly card: string; readonly samples: number; readonly wallMs: Stat }[];
+  };
   readonly cold: {
-    readonly groups: readonly { readonly engine: string; readonly card: string | null; readonly samples: number; readonly firstRenderWallMs: Stat }[];
+    readonly groups: readonly { readonly engine: string; readonly card: string | null; readonly samples: number; readonly spawnToPngMs: Stat }[];
   };
   readonly size: {
     readonly engines: readonly { readonly engine: string; readonly status: string; readonly totalRawBytes: number }[];
@@ -244,6 +247,7 @@ interface BarOptions {
   readonly max: number;
   readonly reference?: { readonly value: number; readonly label: string };
   readonly showLabels: boolean;
+  readonly valueGutter?: number;
 }
 
 const ROW_HEIGHT = 58;
@@ -276,7 +280,7 @@ function horizontalBars(rows: readonly BarRow[], options: BarOptions): string {
   const top = options.reference === undefined ? 4 : 34;
   const height = top + rows.length * ROW_HEIGHT + 4;
   const plotLeft = options.showLabels ? options.labelWidth : 0;
-  const plotWidth = options.width - plotLeft - VALUE_GUTTER;
+  const plotWidth = options.width - plotLeft - (options.valueGutter ?? VALUE_GUTTER);
   const scale = (value: number) => (value / options.max) * plotWidth;
   const parts: string[] = [];
   parts.push(`<line x1="${plotLeft}" x2="${plotLeft}" y1="${top - 4}" y2="${height}" stroke="var(--grid)" stroke-width="1"/>`);
@@ -300,54 +304,80 @@ function horizontalBars(rows: readonly BarRow[], options: BarOptions): string {
 
 function sourceNote(summary: Summary, run: string, extra: string): string {
   const date = summary.generatedAt.slice(0, 10);
-  return `${extra}og-bench <code>${escapeHtml(basename(run))}</code>, ${date}. Local <code>wrangler dev</code> (workerd) on ${escapeHtml(summary.environment.host.cpuModel)}; Chromium via Playwright on the same machine.`;
+  return `${extra}og-bench <code>${escapeHtml(basename(run))}</code>, ${date}. Every engine on one ${escapeHtml(summary.environment.host.cpuModel)}.`;
 }
 
 const RESVG_NOTE = "Satori 0.32 rasterizes with @resvg/resvg-wasm 2.6.2; @vercel/og 1.0.1 bundles Satori 0.29 with resvg-wasm 2.4.1, whose blur is about 6× faster on the shadow card's oversized filter region.";
-const COLD_SUBTITLE = "Takumi runs with its renderer cache off. Chromium is a local Playwright browser launched with the process, not a Worker.";
+const ENGINE_NOTES = "Takumi runs with its renderer cache off, and every request changes the card text, so no engine serves a cached frame.";
+const WORKERD_NOTE = "Workers run their deploy bundle on bare workerd, the runtime Cloudflare runs; Chromium is Playwright in Node.";
 
-function coldGroup(cold: Summary, id: string, card: string) {
-  const group = cold.cold.groups.find((candidate) => candidate.engine === id && candidate.card === card);
+function warmGroup(speed: Summary, id: string, card: string) {
+  const group = speed.warm.groups.find((candidate) => candidate.engine === id && candidate.card === card);
+  if (group === undefined) {
+    throw new Error(`no warm group ${id}/${card}`);
+  }
+  return group;
+}
+
+function coldGroup(speed: Summary, id: string, card: string) {
+  const group = speed.cold.groups.find((candidate) => candidate.engine === id && candidate.card === card);
   if (group === undefined) {
     throw new Error(`no cold group ${id}/${card}`);
   }
   return group;
 }
 
-function cardFigures(summary: Summary, cold: Summary, run: string, coldRun: string): Map<string, string> {
+function geometricMean(values: readonly number[]): number {
+  return Math.exp(values.reduce((total, value) => total + Math.log(value), 0) / values.length);
+}
+
+function cardFigures(summary: Summary, speed: Summary, run: string, speedRun: string): Map<string, string> {
   const figures = new Map<string, string>();
   for (const card of CARDS) {
     const rows = ENGINES.map((entry) => {
-      const group = coldGroup(cold, entry.id, card);
-      return { label: versioned(summary, entry.id), value: group.firstRenderWallMs.p50, valueLabel: ms(group.firstRenderWallMs.p50), role: entry.role };
+      const stat = warmGroup(speed, entry.id, card).wallMs;
+      return { label: versioned(summary, entry.id), value: stat.p50, valueLabel: `${ms(stat.p50)} · p99 ${ms(stat.p99)}`, role: entry.role };
     });
-    const samples = coldGroup(cold, "tinybrowser", card).samples;
+    const samples = warmGroup(speed, "tinybrowser", card).samples;
     const preview = `<div class="preview"><img src="file://${join(run, "png", "chromium", `${card}.png`)}"><span>The card every engine renders, as Chromium draws it. 1200×630.</span></div>`;
     figures.set(
       `perf-card-${card}`,
       frame(
-        `Cold render time: the “${card}” card`,
-        `Median time to the first PNG from a freshly started engine, over ${samples} fresh processes. Lower is faster. ${COLD_SUBTITLE}`,
-        `${preview}<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-        sourceNote(cold, coldRun, `Time is client wall time from request sent to last PNG byte. ${RESVG_NOTE} `),
+        `Render time: the “${card}” card`,
+        `Median time per request on a running engine, ${samples} requests after warmup, with the 99th percentile. Lower is faster. ${ENGINE_NOTES}`,
+        `${preview}<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true, valueGutter: 230 })}</div>`,
+        sourceNote(speed, speedRun, `Client wall time from request sent to last PNG byte. ${WORKERD_NOTE} ${RESVG_NOTE} `),
       ),
     );
   }
   return figures;
 }
 
-function coldFigure(summary: Summary, cold: Summary, coldRun: string): string {
+function warmFigure(summary: Summary, speed: Summary, speedRun: string): string {
   const rows = ENGINES.map((entry) => {
-    const medians = CARDS.map((card) => coldGroup(cold, entry.id, card).firstRenderWallMs.p50);
-    const mean = Math.exp(medians.reduce((total, value) => total + Math.log(value), 0) / medians.length);
+    const mean = geometricMean(CARDS.map((card) => warmGroup(speed, entry.id, card).wallMs.p50));
     return { label: versioned(summary, entry.id), value: mean, valueLabel: ms(mean), role: entry.role };
   });
-  const samples = coldGroup(cold, "tinybrowser", "text").samples;
+  const samples = warmGroup(speed, "tinybrowser", "text").samples;
   return frame(
-    "Cold render time, all six cards",
-    `Geometric mean over six cards of the median time to the first PNG from a freshly started engine, ${samples} fresh processes per card. Lower is faster. ${COLD_SUBTITLE}`,
+    "Render time, all six cards",
+    `Geometric mean over six cards of the median time per request on a running engine, ${samples} requests per card after warmup. Lower is faster. ${ENGINE_NOTES}`,
     `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-    sourceNote(cold, coldRun, `Time is client wall time from request sent to last PNG byte. ${RESVG_NOTE} `),
+    sourceNote(speed, speedRun, `Client wall time from request sent to last PNG byte. ${WORKERD_NOTE} ${RESVG_NOTE} `),
+  );
+}
+
+function coldFigure(summary: Summary, speed: Summary, speedRun: string): string {
+  const rows = ENGINES.map((entry) => {
+    const mean = geometricMean(CARDS.map((card) => coldGroup(speed, entry.id, card).spawnToPngMs.p50));
+    return { label: versioned(summary, entry.id), value: mean, valueLabel: ms(mean), role: entry.role };
+  });
+  const samples = coldGroup(speed, "tinybrowser", "text").samples;
+  return frame(
+    "Cold start to first image",
+    `From starting a fresh engine process to the last byte of its first PNG: runtime boot, code and wasm load, then the first render. Geometric mean over six cards of the median of ${samples} fresh starts. Lower is faster.`,
+    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
+    sourceNote(speed, speedRun, `${WORKERD_NOTE} Chromium's time includes launching the browser. A local start is not a Cloudflare edge cold start. `),
   );
 }
 
@@ -619,16 +649,17 @@ async function main(): Promise<void> {
     throw new Error("CHROMIUM_EXECUTABLE_PATH is required");
   }
   const summary = JSON.parse(await readFile(join(options.run, "summary.json"), "utf8")) as Summary;
-  const cold = JSON.parse(await readFile(join(options.cold, "summary.json"), "utf8")) as Summary;
+  const speed = JSON.parse(await readFile(join(options.speed, "summary.json"), "utf8")) as Summary;
   await mkdir(options.out, { recursive: true });
   const assets = resolve(import.meta.dir, "..", "assets");
 
   const themed = new Map<string, (theme: Theme) => string>([
-    ["perf-cold", () => coldFigure(summary, cold, options.cold)],
+    ["perf-warm", () => warmFigure(summary, speed, options.speed)],
+    ["perf-cold", () => coldFigure(summary, speed, options.speed)],
     ["bundle-size", () => sizeFigure(summary, options.run)],
     ["fidelity-overview", (theme) => fidelityOverview(summary, options.run, theme)],
   ]);
-  for (const [name, html] of cardFigures(summary, cold, options.run, options.cold)) {
+  for (const [name, html] of cardFigures(summary, speed, options.run, options.speed)) {
     themed.set(name, () => html);
   }
   for (const [name, html] of await fidelityFigures(summary, options.run, options.out)) {

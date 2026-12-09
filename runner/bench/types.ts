@@ -41,6 +41,8 @@ export interface ColdSample {
   readonly spawnToListenMs: number | null;
   /** First /render wall time after TCP listen, from request send to last PNG byte read. */
   readonly firstRenderWallMs: number | null;
+  /** Headline cold metric: just before spawn to the first PNG's last byte read. */
+  readonly spawnToPngMs: number | null;
   readonly status: number | null;
   readonly cold: boolean | null;
   readonly timing: RenderTiming | null;

@@ -16,7 +16,7 @@ import {
   type ParsedValues,
 } from "./args.ts";
 import { runCold } from "./cold.ts";
-import { ENGINE_IDS, resolveEngines, type ResolvedEngine } from "./engines.ts";
+import { ENGINE_IDS, prepareWorkerdBundles, resolveEngines, type ResolvedEngine } from "./engines.ts";
 import { errorMessage, installSignalHandlers } from "./process.ts";
 import {
   parseCardSelection,
@@ -91,8 +91,8 @@ const LISTEN_POLL_FLAG: FlagSpec = {
   name: "listen-poll-ms",
   placeholder: "<ms>",
   kind: "integer",
-  defaultValue: "10",
-  defaultText: "10",
+  defaultValue: "2",
+  defaultText: "2",
   min: 1,
   repeatable: false,
   description: "Interval between TCP connect attempts while waiting for the engine port",
@@ -222,12 +222,11 @@ const COLD_COMMAND: CommandSpec = {
   ],
   notes: [
     "Readiness is a TCP connect to the engine port, never /info, so the first request the worker sees is /render.",
-    "spawnToListenMs is diagnostic: just before spawn to the first successful TCP connect.",
-    "firstRenderWallMs is the headline cold metric: request sent to last PNG byte read.",
+    "spawnToPngMs is the headline cold metric: just before spawn to the first PNG's last byte read. spawnToListenMs and firstRenderWallMs (request sent to last PNG byte) are diagnostic.",
     "setupMs comes from x-og-timing on that first render; workerd quantizes performance.now() to 1 ms.",
     "/info is read after the first render only to verify engine identity, so it cannot warm the worker early.",
     "Each repeat is a fresh engine process; repeats are interleaved across engines (repeat-major).",
-    "Local wrangler dev is not a Cloudflare edge cold start.",
+    "Local workerd is not a Cloudflare edge cold start.",
     "Each attempt writes <out>/logs/<engine>-<card>-repeat<N>.log and appends to <out>/cold.json.",
   ],
 };
@@ -280,7 +279,7 @@ const COMMANDS: readonly CommandSpec[] = [WARM_COMMAND, COLD_COMMAND, SIZE_COMMA
 
 const GLOBAL_NOTES: readonly string[] = [
   "Engine ports: chromium 8800, tinybrowser 8801, takumi 8802, satori 8803, vercel-og 8804, cf-wasm-og 8805, next-og 8806, takumi-nocache 8807.",
-  "Workerd engines start with `bunx wrangler dev --port <port>` in their engine directory (engines/<id>).",
+  "Workerd engines run their `wrangler deploy --dry-run` bundle on bare workerd (engines/<id>/.workerd/config.capnp, rebuilt before every warm or cold run).",
   "Assumption for chromium: engines/chromium/package.json has scripts.start, invoked as `bun run start`; it must listen on its port (the runner sets PORT in the child environment).",
   "Request overrides define an engine: `--engine-command-override <id>=<command>` plus `--engine-port-override <id>=<port>`; unknown ids run in the repository root.",
   "Engine processes run under `setsid` in their own process group and are stopped by PID; Ctrl-C stops every tracked engine.",
@@ -361,8 +360,10 @@ async function main(argv: readonly string[]): Promise<number> {
 
   switch (command.name) {
     case "warm": {
+      const base = buildRunBase(parsed.values, "required");
+      await prepareWorkerdBundles(base.engines);
       await runWarm({
-        ...buildRunBase(parsed.values, "required"),
+        ...base,
         ...readTimeouts(parsed.values),
         ...readListen(parsed.values),
         cards: parseCardSelection(requiredList(parsed.values, "cards")),
@@ -373,8 +374,10 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     case "cold": {
+      const base = buildRunBase(parsed.values, "required");
+      await prepareWorkerdBundles(base.engines);
       await runCold({
-        ...buildRunBase(parsed.values, "required"),
+        ...base,
         ...readTimeouts(parsed.values),
         ...readListen(parsed.values),
         cards: parseCardSelection(requiredList(parsed.values, "cards")),

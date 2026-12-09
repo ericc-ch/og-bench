@@ -27,6 +27,8 @@ export interface RunningEngine {
   readonly engine: ResolvedEngine;
   readonly pid: number;
   readonly baseUrl: string;
+  /** performance.now() just before spawn. */
+  readonly spawnedAt: number;
   /** Measured from just before spawn to the first successful TCP connect. */
   readonly listenMs: number;
   readonly logPath: string;
@@ -93,6 +95,7 @@ async function startEngineInner(
       engine,
       pid: proc.pid,
       baseUrl,
+      spawnedAt: startedAt,
       listenMs,
       logPath,
       stop: async (): Promise<void> => {

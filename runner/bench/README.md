@@ -24,13 +24,13 @@ tables in `bench.ts`, which is the single source of truth for the help output.
 | id | port | directory | start |
 |---|---|---|---|
 | chromium | 8800 | `engines/chromium` | `bun run start` (reads `scripts.start`) |
-| tinybrowser | 8801 | `engines/tinybrowser` | `bunx wrangler dev --port 8801` |
-| takumi | 8802 | `engines/takumi` | `bunx wrangler dev --port 8802` |
-| takumi-nocache | 8807 | `engines/takumi-nocache` | `bunx wrangler dev --port 8807` |
-| satori | 8803 | `engines/satori` | `bunx wrangler dev --port 8803` |
-| vercel-og | 8804 | `engines/vercel-og` | `bunx wrangler dev --port 8804` |
-| cf-wasm-og | 8805 | `engines/cf-wasm-og` | `bunx wrangler dev --port 8805` |
-| next-og | 8806 | `engines/next-og` | `bunx wrangler dev --port 8806` |
+| tinybrowser | 8801 | `engines/tinybrowser` | `workerd serve .workerd/config.capnp` |
+| takumi | 8802 | `engines/takumi` | `workerd serve .workerd/config.capnp` |
+| takumi-nocache | 8807 | `engines/takumi-nocache` | `workerd serve .workerd/config.capnp` |
+| satori | 8803 | `engines/satori` | `workerd serve .workerd/config.capnp` |
+| vercel-og | 8804 | `engines/vercel-og` | `workerd serve .workerd/config.capnp` |
+| cf-wasm-og | 8805 | `engines/cf-wasm-og` | `workerd serve .workerd/config.capnp` |
+| next-og | 8806 | `engines/next-og` | `workerd serve .workerd/config.capnp` |
 
 Each registry row carries its own directory and its exact wrangler argument
 list, so an engine can reuse another engine's directory with different flags
@@ -99,9 +99,16 @@ in the run, each engine also gets the geometric mean across cards of
 (`engine` wall p50 / Chromium wall p50). PNG output bytes are reported per card
 as the p50 of `pngBytes`.
 
-Cold start leads with `firstRenderWallMs` (end to end, request sent to last PNG
-byte read). `spawnToListenMs` is diagnostic, and `setupMs` comes from the first
-render's header. Local `wrangler dev` is not a Cloudflare edge cold start.
+Workerd engines run the bundle `wrangler deploy --dry-run` writes, on the bare
+workerd binary, from `.workerd/config.capnp` (`prepareWorkerdBundles` in
+`engines.ts` rebuilds both before every warm or cold run). No `wrangler dev`
+proxy sits in front: that proxy opens the port before the runtime can serve,
+which charged every Worker about 220 ms of local startup on its first request.
+
+Cold start leads with `spawnToPngMs`: just before spawn to the first PNG's last
+byte, so runtime boot, module and wasm load, Chromium's browser launch and the
+first render all count. `spawnToListenMs`, `firstRenderWallMs` and `setupMs`
+are diagnostic. Local workerd is not a Cloudflare edge cold start.
 
 Bundle size leads with raw bytes: Cloudflare limits an uncompressed worker to
 64 MiB and has no compressed limit. gzip -9 bytes are secondary.

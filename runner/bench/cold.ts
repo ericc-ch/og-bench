@@ -1,8 +1,10 @@
 // Cold start: a fresh engine process per repeat and card. Readiness is the
 // engine port accepting a TCP connection, so the first request the worker ever
 // sees is /render. After that first render the runner reads /info to check the
-// engine identity. The first render's end-to-end wall time is the headline cold
-// metric; spawn-to-listen is diagnostic. Repeats are interleaved across engines
+// engine identity. The headline cold metric is spawn to the first PNG, so
+// runtime boot, module load and the first render all count, however an engine
+// splits them around opening its port; spawn-to-listen and first render are
+// diagnostic. Repeats are interleaved across engines
 // (repeat-major) so no engine holds an advantage from running first or last.
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -42,6 +44,7 @@ export async function runCold(options: ColdOptions): Promise<void> {
         let running: RunningEngine | null = null;
         let spawnToListenMs: number | null = null;
         let firstRenderWallMs: number | null = null;
+        let spawnToPngMs: number | null = null;
         let status: number | null = null;
         let cold: boolean | null = null;
         let timing: RenderTiming | null = null;
@@ -59,6 +62,7 @@ export async function runCold(options: ColdOptions): Promise<void> {
           spawnToListenMs = running.listenMs;
 
           const result = await requestRender(running.baseUrl, card, n, options.requestTimeoutMs);
+          spawnToPngMs = performance.now() - running.spawnedAt;
           firstRenderWallMs = result.wallMs;
           status = result.status;
           cold = result.cold;
@@ -93,6 +97,7 @@ export async function runCold(options: ColdOptions): Promise<void> {
           n,
           spawnToListenMs,
           firstRenderWallMs,
+          spawnToPngMs,
           status,
           cold,
           timing,
@@ -105,7 +110,7 @@ export async function runCold(options: ColdOptions): Promise<void> {
         if (error === null) {
           console.log(
             `cold ${engine.id}/${card} repeat ${repeat + 1}/${options.repeats}: ` +
-              `listen ${spawnToListenMs!.toFixed(1)} ms, first render ${firstRenderWallMs!.toFixed(1)} ms, ` +
+              `spawn to PNG ${spawnToPngMs!.toFixed(1)} ms, listen ${spawnToListenMs!.toFixed(1)} ms, first render ${firstRenderWallMs!.toFixed(1)} ms, ` +
               `setup ${timing === null ? "n/a" : `${timing.setupMs.toFixed(1)} ms`}`,
           );
         } else {

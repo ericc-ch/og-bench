@@ -6,15 +6,17 @@
 // about a new package.
 //
 // Chromium is the Node reference implementation. Its start command is not a
-// wrangler dev server, so the runner reads `scripts.start` from
+// Worker, so the runner reads `scripts.start` from
 // engines/chromium/package.json. Assumption documented in `--help`: the script
 // is invoked as `bun run start` with cwd `engines/chromium`, and it listens on
 // the resolved port. The runner always sets PORT for engine children.
 //
-// Workerd engines carry their exact wrangler argument list; every workerd
-// engine runs with the same flags.
+// Workerd engines run their `wrangler deploy --dry-run` bundle on the bare
+// workerd binary from their own node_modules (`prepareWorkerdBundles`), the
+// closest local stand-in for a deployed Worker: no wrangler dev proxy in front
+// of the runtime, so the port opens only when the Worker can serve.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { UsageError } from "./args.ts";
 import type { EngineInfo } from "./types.ts";
@@ -35,7 +37,7 @@ export type EngineId = (typeof ENGINE_IDS)[number];
 export type EngineRuntime = "node" | "workerd";
 
 export type StartSpec =
-  | { readonly kind: "wrangler-dev"; readonly args: readonly string[] }
+  | { readonly kind: "workerd" }
   | { readonly kind: "package-script"; readonly script: string };
 
 export interface EngineSpec {
@@ -46,8 +48,6 @@ export interface EngineSpec {
   readonly runtime: EngineRuntime;
   readonly start: StartSpec;
 }
-
-const WRANGLER_DEV_ARGS = ["dev", "--port", "{port}"] as const;
 
 export const ENGINES: readonly EngineSpec[] = [
   {
@@ -62,49 +62,49 @@ export const ENGINES: readonly EngineSpec[] = [
     directory: "engines/tinybrowser",
     port: 8801,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "takumi",
     directory: "engines/takumi",
     port: 8802,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "takumi-nocache",
     directory: "engines/takumi-nocache",
     port: 8807,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "satori",
     directory: "engines/satori",
     port: 8803,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "vercel-og",
     directory: "engines/vercel-og",
     port: 8804,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "cf-wasm-og",
     directory: "engines/cf-wasm-og",
     port: 8805,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
   {
     id: "next-og",
     directory: "engines/next-og",
     port: 8806,
     runtime: "workerd",
-    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+    start: { kind: "workerd" },
   },
 ];
 
@@ -122,7 +122,7 @@ export interface ResolvedEngine {
   readonly runtime: EngineRuntime;
   /** Shell command, run through `sh -c` with `setsid` in a new process group. */
   readonly command: string;
-  readonly commandSource: "registry-wrangler" | "registry-package-script" | "override" | "none";
+  readonly commandSource: "registry-workerd" | "registry-package-script" | "override" | "none";
   /** True when the id is not one of the registry engines. */
   readonly synthetic: boolean;
   /**
@@ -222,14 +222,14 @@ export function resolveEngines(options: ResolveEnginesOptions): readonly Resolve
     if (commandOverride !== null) {
       command = substitutePlaceholders(commandOverride, port, directory);
       commandSource = "override";
-    } else if (spec.start.kind === "wrangler-dev") {
-      command = buildWranglerCommand(spec.start.args, port, directory);
-      commandSource = "registry-wrangler";
+    } else if (spec.start.kind === "workerd") {
+      command = `${shellQuote(path.join(directory, "node_modules", ".bin", "workerd"))} serve ${shellQuote(path.join(WORKERD_DIR, "config.capnp"))}`;
+      commandSource = "registry-workerd";
     } else {
       const packageJsonPath = path.join(directory, "package.json");
       if (!existsSync(packageJsonPath)) {
         throw new Error(
-          `engine "${id}" needs ${packageJsonPath} with scripts.${spec.start.script}; the runner assumes a package script because this engine is not a wrangler dev server`,
+          `engine "${id}" needs ${packageJsonPath} with scripts.${spec.start.script}; the runner assumes a package script because this engine is not a Worker`,
         );
       }
       const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, "utf8"));
@@ -237,7 +237,7 @@ export function resolveEngines(options: ResolveEnginesOptions): readonly Resolve
       const script = scripts[spec.start.script];
       if (typeof script !== "string" || script.trim().length === 0) {
         throw new Error(
-          `engine "${id}" has no scripts.${spec.start.script} in ${packageJsonPath}; the runner assumes a package script because this engine is not a wrangler dev server`,
+          `engine "${id}" has no scripts.${spec.start.script} in ${packageJsonPath}; the runner assumes a package script because this engine is not a Worker`,
         );
       }
       command = `bun run ${spec.start.script}`;
@@ -271,13 +271,74 @@ function readScriptsObject(parsed: unknown, packageJsonPath: string): Record<str
   return scripts as Record<string, unknown>;
 }
 
-function buildWranglerCommand(
-  args: readonly string[],
-  port: number,
-  directory: string,
-): string {
-  const quoted = args.map((arg) => shellQuote(substitutePlaceholders(arg, port, directory)));
-  return `bunx wrangler ${quoted.join(" ")}`;
+// The deploy bundle wrangler would upload, served by bare workerd: no dev
+// proxy, no rebuild, no file watcher. Module types follow wrangler's: .js is
+// an ES module, .wasm compiled wasm, and the wrangler.toml Data rules data.
+const WORKERD_DIR = ".workerd";
+const BUNDLE_SKIP = new Set(["README.md"]);
+
+interface WranglerConfig {
+  readonly compatibility_date: string;
+  readonly compatibility_flags?: readonly string[];
+  readonly rules?: readonly { readonly type: string; readonly globs: readonly string[] }[];
+}
+
+export async function prepareWorkerdBundles(engines: readonly ResolvedEngine[]): Promise<void> {
+  for (const engine of engines) {
+    if (engine.commandSource !== "registry-workerd") {
+      continue;
+    }
+    const workerdDir = path.join(engine.directory, WORKERD_DIR);
+    const bundleDir = path.join(workerdDir, "bundle");
+    rmSync(workerdDir, { recursive: true, force: true });
+    const build = Bun.spawnSync({
+      cmd: ["bunx", "wrangler", "deploy", "--dry-run", "--outdir", bundleDir],
+      cwd: engine.directory,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (build.exitCode !== 0) {
+      throw new Error(`engine "${engine.id}": wrangler deploy --dry-run failed:\n${build.stderr.toString()}${build.stdout.toString()}`);
+    }
+    const config = Bun.TOML.parse(readFileSync(path.join(engine.directory, "wrangler.toml"), "utf8")) as unknown as WranglerConfig;
+    const dataGlobs = (config.rules ?? []).filter((rule) => rule.type === "Data").flatMap((rule) => rule.globs.map((glob) => new Bun.Glob(glob)));
+    const modules = readdirSync(bundleDir)
+      .filter((name) => !BUNDLE_SKIP.has(name) && !name.endsWith(".map"))
+      .sort((left, right) => Number(right === "worker.js") - Number(left === "worker.js"))
+      .map((name) => {
+        const embed = `embed "bundle/${name}"`;
+        if (name.endsWith(".js")) {
+          return `(name = "${name}", esModule = ${embed})`;
+        }
+        if (name.endsWith(".wasm")) {
+          return `(name = "${name}", wasm = ${embed})`;
+        }
+        if (dataGlobs.some((glob) => glob.match(name))) {
+          return `(name = "${name}", data = ${embed})`;
+        }
+        throw new Error(`engine "${engine.id}": no module type for bundle file ${name}`);
+      });
+    if (!modules[0]?.startsWith(`(name = "worker.js"`)) {
+      throw new Error(`engine "${engine.id}": bundle has no worker.js`);
+    }
+    const flags = (config.compatibility_flags ?? []).map((flag) => JSON.stringify(flag)).join(", ");
+    writeFileSync(
+      path.join(workerdDir, "config.capnp"),
+      [
+        `using Workerd = import "/workerd/workerd.capnp";`,
+        `const config :Workerd.Config = (`,
+        `  services = [(name = "main", worker = .worker)],`,
+        `  sockets = [(name = "http", address = "127.0.0.1:${engine.port}", http = (), service = "main")],`,
+        `);`,
+        `const worker :Workerd.Worker = (`,
+        `  compatibilityDate = ${JSON.stringify(config.compatibility_date)},`,
+        `  compatibilityFlags = [${flags}],`,
+        `  modules = [${modules.join(", ")}],`,
+        `);`,
+        ``,
+      ].join("\n"),
+    );
+  }
 }
 
 function substitutePlaceholders(command: string, port: number, directory: string): string {

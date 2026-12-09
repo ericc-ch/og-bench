@@ -2,7 +2,7 @@
 //
 // Percentiles are nearest-rank, stated exactly:
 //   rank = ceil(percentile / 100 * n), clamped to 1..n, 1-based, over ascending
-//   values. p50 of 50 values is rank 25; p95 of 50 values is rank 48.
+//   values. p50 of 50 values is rank 25; p90 is rank 45; p95 is rank 48; p99 is rank 50.
 // Latency statistics are computed over successful samples only (error === null);
 // error samples are counted, never averaged in.
 //
@@ -42,7 +42,9 @@ export interface SummarizeOptions {
 export interface SeriesStats {
   readonly count: number;
   readonly p50: number | null;
+  readonly p90: number | null;
   readonly p95: number | null;
+  readonly p99: number | null;
   readonly min: number | null;
   readonly max: number | null;
   readonly mean: number | null;
@@ -90,6 +92,7 @@ export interface ColdGroupSummary {
   readonly errorTallies: readonly ErrorTally[];
   readonly spawnToListenMs: SeriesStats;
   readonly firstRenderWallMs: SeriesStats;
+  readonly spawnToPngMs: SeriesStats;
   readonly setupMs: SeriesStats;
 }
 
@@ -206,14 +209,16 @@ export function nearestRank(sortedAscending: readonly number[], percentile: numb
 
 export function seriesStats(values: readonly number[]): SeriesStats {
   if (values.length === 0) {
-    return { count: 0, p50: null, p95: null, min: null, max: null, mean: null };
+    return { count: 0, p50: null, p90: null, p95: null, p99: null, min: null, max: null, mean: null };
   }
   const sorted = [...values].sort((left, right) => left - right);
   const sum = values.reduce((total, value) => total + value, 0);
   return {
     count: values.length,
     p50: nearestRank(sorted, 50),
+    p90: nearestRank(sorted, 90),
     p95: nearestRank(sorted, 95),
+    p99: nearestRank(sorted, 99),
     min: sorted[0] ?? null,
     max: sorted[sorted.length - 1] ?? null,
     mean: sum / values.length,
@@ -349,6 +354,7 @@ function coldGroup(
     errorTallies: tallyErrors(samples),
     spawnToListenMs: seriesStats(nonNull(successful.map((sample) => sample.spawnToListenMs))),
     firstRenderWallMs: seriesStats(nonNull(successful.map((sample) => sample.firstRenderWallMs))),
+    spawnToPngMs: seriesStats(nonNull(successful.map((sample) => sample.spawnToPngMs))),
     setupMs: seriesStats(
       nonNull(
         successful
@@ -448,7 +454,7 @@ function renderMarkdown(summary: Summary): string {
     "- workerd quantizes `performance.now()` to 1 ms, so `renderMs` and `setupMs` from workerd engines are integer milliseconds.",
   );
   lines.push(
-    "- Cold readiness is a TCP connect, never `/info`, and the first render is the headline cold metric. Local `wrangler dev` is not a Cloudflare edge cold start.",
+    "- Cold readiness is a TCP connect, never `/info`; the headline cold metric is spawn to the first PNG. Local workerd is not a Cloudflare edge cold start.",
   );
   lines.push(
     "- Fidelity counts anti-aliased pixels (pixelmatch `includeAA: true`); SSIM is ssim.js 5.0.1 mean SSIM over the RGBA frames.",
@@ -480,14 +486,16 @@ function renderWarmSection(summary: Summary, lines: string[]): void {
   lines.push("");
   lines.push(
     table(
-      ["engine", "card", "n", "errors", "p50", "p95", "min", "max"],
+      ["engine", "card", "n", "errors", "p50", "p90", "p95", "p99", "min", "max"],
       summary.warm.groups.map((group) => [
         group.engine,
         group.card,
         String(group.samples),
         String(group.errors),
         formatNumber(group.wallMs.p50),
+        formatNumber(group.wallMs.p90),
         formatNumber(group.wallMs.p95),
+        formatNumber(group.wallMs.p99),
         formatNumber(group.wallMs.min),
         formatNumber(group.wallMs.max),
       ]),
@@ -564,7 +572,7 @@ function renderColdSection(summary: Summary, lines: string[]): void {
   lines.push("## Cold start (ms)");
   lines.push("");
   lines.push(
-    "Headline: first render wall time, end to end. Readiness is a TCP connect to the engine port, so the first request the worker sees is `/render`; spawn-to-listen is diagnostic. Local `wrangler dev` is not a Cloudflare edge cold start.",
+    "Headline: spawn to the first PNG. Readiness is a TCP connect to the engine port, so the first request the worker sees is `/render`; spawn-to-listen and first render are diagnostic. Local workerd is not a Cloudflare edge cold start.",
   );
   lines.push("");
   if (summary.cold === null) {
@@ -585,11 +593,13 @@ function renderColdSection(summary: Summary, lines: string[]): void {
   lines.push("");
   lines.push(
     table(
-      ["engine", "n", "errors", "first render p50", "first render p95", "first render min", "first render max", "spawn-to-listen p50", "setup p50"],
+      ["engine", "n", "errors", "spawn to PNG p50", "spawn to PNG p95", "first render p50", "first render p95", "first render min", "first render max", "spawn-to-listen p50", "setup p50"],
       engineGroups.map((group) => [
         group.engine,
         String(group.samples),
         String(group.errors),
+        formatNumber(group.spawnToPngMs.p50),
+        formatNumber(group.spawnToPngMs.p95),
         formatNumber(group.firstRenderWallMs.p50),
         formatNumber(group.firstRenderWallMs.p95),
         formatNumber(group.firstRenderWallMs.min),
@@ -606,12 +616,14 @@ function renderColdSection(summary: Summary, lines: string[]): void {
     lines.push("");
     lines.push(
       table(
-        ["engine", "card", "n", "errors", "first render p50", "first render p95", "spawn-to-listen p50", "setup p50"],
+        ["engine", "card", "n", "errors", "spawn to PNG p50", "spawn to PNG p95", "first render p50", "first render p95", "spawn-to-listen p50", "setup p50"],
         cardGroups.map((group) => [
           group.engine,
           group.card!,
           String(group.samples),
           String(group.errors),
+          formatNumber(group.spawnToPngMs.p50),
+          formatNumber(group.spawnToPngMs.p95),
           formatNumber(group.firstRenderWallMs.p50),
           formatNumber(group.firstRenderWallMs.p95),
           formatNumber(group.spawnToListenMs.p50),
@@ -866,6 +878,7 @@ function parseColdSample(value: unknown, where: string): ColdSample {
     n: integerField(record, "n", where, 1),
     spawnToListenMs: nullableNumberField(record, "spawnToListenMs", where, 0),
     firstRenderWallMs: nullableNumberField(record, "firstRenderWallMs", where, 0),
+    spawnToPngMs: nullableNumberField(record, "spawnToPngMs", where, 0),
     status: nullableIntegerField(record, "status", where, 0),
     cold: nullableBooleanField(record, "cold", where),
     timing: timingField(record, where),
