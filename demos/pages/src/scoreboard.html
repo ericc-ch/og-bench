@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en" data-og-ready="true">
+<head>
+<meta charset="utf-8">
+<title>Northwind League standings</title>
+<style>
+  :root {
+    --bg: #071017;
+    --panel: #0c1a24;
+    --ink: #eaf3f0;
+    --muted: #7f97a3;
+    --line: rgba(147, 195, 178, 0.14);
+    --accent: #57e2a4;
+    --accent-soft: rgba(87, 226, 164, 0.12);
+    --gold: #f2c96b;
+    --silver: #c7d4dd;
+    --bronze: #d59a6a;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    padding: 34px 64px 26px;
+    background:
+      radial-gradient(700px 360px at 50% -12%, rgba(87, 226, 164, 0.13), transparent 70%),
+      radial-gradient(520px 300px at 100% 110%, rgba(46, 104, 165, 0.16), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font-family: Geist, sans-serif;
+  }
+
+  header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 30px;
+  }
+
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .eyebrow::before {
+    content: "";
+    width: 22px;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  h1 {
+    margin: 9px 0 0;
+    font-size: 44px;
+    line-height: 1.04;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+  }
+
+  h1 span {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  .live {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 14px;
+    border: 1px solid rgba(87, 226, 164, 0.32);
+    border-radius: 999px;
+    background: var(--accent-soft);
+    font-size: 13px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  .live::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(87, 226, 164, 0.16);
+  }
+
+  .panel {
+    margin-top: 18px;
+    padding: 10px 22px 8px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgba(13, 30, 41, 0.94), rgba(9, 21, 30, 0.94));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  col.pos { width: 7%; }
+  col.club { width: 39%; }
+  col.stat { width: 6%; }
+  col.gd { width: 8%; }
+  col.pts { width: 10%; }
+
+  thead th {
+    padding: 12px 8px 11px;
+    border-bottom: 1px solid var(--line);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    text-align: right;
+    vertical-align: bottom;
+  }
+
+  thead th.club {
+    text-align: left;
+    padding-left: 14px;
+  }
+
+  thead th.pos {
+    text-align: center;
+  }
+
+  tbody {
+    counter-reset: rank;
+  }
+
+  tbody td {
+    height: 62px;
+    padding: 7px 8px;
+    border-bottom: 1px solid rgba(147, 195, 178, 0.08);
+    font-size: 16px;
+    text-align: right;
+    vertical-align: middle;
+  }
+
+  tbody tr:nth-child(even) {
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  td.rank {
+    text-align: center;
+  }
+
+  td.rank::before {
+    counter-increment: rank;
+    content: counter(rank);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(147, 195, 178, 0.22);
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #a9c0c9;
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  tbody tr:nth-child(1) td.rank::before {
+    border-color: transparent;
+    background: var(--gold);
+    color: #2b2004;
+    box-shadow: 0 0 18px rgba(242, 201, 107, 0.28);
+  }
+
+  tbody tr:nth-child(2) td.rank::before {
+    border-color: transparent;
+    background: var(--silver);
+    color: #1c2b33;
+  }
+
+  tbody tr:nth-child(3) td.rank::before {
+    border-color: transparent;
+    background: var(--bronze);
+    color: #2e1608;
+  }
+
+  td.club {
+    text-align: left;
+    padding-left: 14px;
+  }
+
+  .club .name {
+    display: block;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.012em;
+  }
+
+  .club .city {
+    display: block;
+    margin-top: 1px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  td.pts {
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  td.gd {
+    color: #b6c9cf;
+  }
+
+  tfoot td {
+    padding: 13px 8px 10px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+    text-align: left;
+  }
+
+  tfoot td.updated {
+    text-align: right;
+  }
+
+  tfoot b {
+    color: #c9d8dd;
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="eyebrow">Northwind League</div>
+      <h1>Matchday 12 <span>· standings</span></h1>
+    </div>
+    <div class="live">Live table</div>
+  </header>
+
+  <div class="panel">
+    <table>
+      <colgroup>
+        <col class="pos">
+        <col class="club">
+        <col class="stat">
+        <col class="stat">
+        <col class="stat">
+        <col class="stat">
+        <col class="stat">
+        <col class="stat">
+        <col class="gd">
+        <col class="pts">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="pos">Pos</th>
+          <th class="club">Club</th>
+          <th>P</th>
+          <th>W</th>
+          <th>D</th>
+          <th>L</th>
+          <th>GF</th>
+          <th>GA</th>
+          <th>GD</th>
+          <th>Pts</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Northwind FC</span><span class="city">Northwind · St. Aldric Park</span></td>
+          <td>12</td>
+          <td>9</td>
+          <td>2</td>
+          <td>1</td>
+          <td>28</td>
+          <td>11</td>
+          <td class="gd">+17</td>
+          <td class="pts">29</td>
+        </tr>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Iron Harbor</span><span class="city">Harbor City · The Docks</span></td>
+          <td>12</td>
+          <td>8</td>
+          <td>3</td>
+          <td>1</td>
+          <td>24</td>
+          <td>10</td>
+          <td class="gd">+14</td>
+          <td class="pts">27</td>
+        </tr>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Kestrel United</span><span class="city">Kestrel Hill · Aerie Ground</span></td>
+          <td>12</td>
+          <td>8</td>
+          <td>1</td>
+          <td>3</td>
+          <td>22</td>
+          <td>15</td>
+          <td class="gd">+7</td>
+          <td class="pts">25</td>
+        </tr>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Vale Rangers</span><span class="city">Greenvale · Meadow Lane</span></td>
+          <td>12</td>
+          <td>6</td>
+          <td>3</td>
+          <td>3</td>
+          <td>19</td>
+          <td>16</td>
+          <td class="gd">+3</td>
+          <td class="pts">21</td>
+        </tr>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Redwood Athletic</span><span class="city">Redwood · Cedar Road</span></td>
+          <td>12</td>
+          <td>5</td>
+          <td>4</td>
+          <td>3</td>
+          <td>17</td>
+          <td>15</td>
+          <td class="gd">+2</td>
+          <td class="pts">19</td>
+        </tr>
+        <tr>
+          <td class="rank"></td>
+          <td class="club"><span class="name">Silver Lake</span><span class="city">Silver Lake · The Basin</span></td>
+          <td>12</td>
+          <td>4</td>
+          <td>2</td>
+          <td>6</td>
+          <td>14</td>
+          <td>20</td>
+          <td class="gd">−6</td>
+          <td class="pts">14</td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="4"><b>Top three</b> qualify for the Champions League</td>
+          <td colspan="6" class="updated">Matchday 12 · 12 Dec 2026 · All times UTC</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</body>
+</html>

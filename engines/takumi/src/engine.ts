@@ -1,6 +1,6 @@
 import init, { Renderer, type RendererOptions } from "@takumi-rs/wasm";
 import wasmModule from "@takumi-rs/wasm/auto";
-import { CARD_HEIGHT, CARD_WIDTH, buildCard, isCardName, type CardName } from "../../../cards/index.ts";
+import { CARD_HEIGHT, CARD_WIDTH, buildCard, isCardName } from "../../../cards/index.ts";
 import { toHtmlDocument } from "../../../cards/html.ts";
 import avatarPng from "../../../assets/avatar.png";
 import geistRegularTtf from "../../../assets/Geist-Regular.ttf";
@@ -84,11 +84,13 @@ async function loadRenderer(engine: TakumiEngine): Promise<LoadedRenderer> {
 }
 
 export function createEngine(engine: TakumiEngine): Worker {
-  async function render(card: CardName, n: number): Promise<Response> {
+  // The one render path: /render builds the card document and /html supplies
+  // its own document, then both go through the same renderer call. The builder
+  // runs after renderStart so building the card document is part of renderMs.
+  async function renderDocument(buildHtml: () => string): Promise<Response> {
     const { renderer: instance, cold, setupMs } = await loadRenderer(engine);
     const renderStart = performance.now();
-    const html = toHtmlDocument(buildCard(card, { n, avatarDataUrl: AVATAR_DATA_URL }));
-    const png = await instance.render(html, { width: CARD_WIDTH, height: CARD_HEIGHT });
+    const png = await instance.render(buildHtml(), { width: CARD_WIDTH, height: CARD_HEIGHT });
     const renderMs = performance.now() - renderStart;
     return new Response(png, {
       headers: {
@@ -99,6 +101,11 @@ export function createEngine(engine: TakumiEngine): Worker {
     });
   }
 
+  function unprocessable(error: unknown): Response {
+    const message = error instanceof Error ? error.message : String(error);
+    return textResponse(422, message);
+  }
+
   return {
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
@@ -106,6 +113,25 @@ export function createEngine(engine: TakumiEngine): Worker {
       if (url.pathname === "/info") {
         return Response.json({ engine: engine.id, version: VERSION });
       }
+
+      if (url.pathname === "/html") {
+        if (request.method !== "POST") {
+          return new Response("method not allowed", {
+            status: 405,
+            headers: { allow: "POST", "content-type": "text/plain;charset=utf-8" },
+          });
+        }
+        const html = await request.text();
+        if (html.length === 0) {
+          return textResponse(400, "empty body: POST a full HTML document as UTF-8");
+        }
+        try {
+          return await renderDocument(() => html);
+        } catch (error) {
+          return unprocessable(error);
+        }
+      }
+
       if (url.pathname !== "/render") {
         return textResponse(404, `unknown path: ${url.pathname}`);
       }
@@ -121,7 +147,9 @@ export function createEngine(engine: TakumiEngine): Worker {
       if (!parsed.ok) {
         return textResponse(400, parsed.reason);
       }
-      return render(card, parsed.n);
+      return renderDocument(() =>
+        toHtmlDocument(buildCard(card, { n: parsed.n, avatarDataUrl: AVATAR_DATA_URL })),
+      );
     },
   };
 }

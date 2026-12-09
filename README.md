@@ -81,6 +81,59 @@ Responds with JSON `{ "engine": "<id>", "version": "<package version>" }`.
 - Bundle each asset once. A build patch must not add a second copy.
 - No caching of rendered output between requests.
 
+## Demos
+
+`demos/pages/*.html` are arbitrary HTML documents — inline `<script>`,
+`<style>`, `<canvas>`, tables, whole inlined libraries — used to show what a
+real browser engine renders that an element-tree renderer cannot. The gallery
+runner sends every page to every engine through a second endpoint.
+
+### `POST /html`
+
+The request body is one complete UTF-8 HTML document. The response is the same
+`200` / `image/png` / 1200x630 frame as `/render`, with the same registered
+Geist 400 + 700 fonts, viewport and `x-og-timing` / `x-og-cold` semantics: the
+`setupMs` / `renderMs` clock starts after setup, at the parsed body, and covers
+everything through the PNG bytes. An empty body is `400`.
+
+- `chromium`, `tinybrowser` and `takumi` render the document directly.
+- `satori` has no HTML parser. It converts the document with
+  `satori-html@0.3.2` (pinned) and renders the resulting tree. A conversion or
+  render failure is `422` with the error message as `text/plain`; that is an
+  expected demo outcome, not a bug to hide.
+- `takumi` returns `422` with the message when its renderer throws.
+
+`/render` and `/html` share one render function in every engine: `/render`
+builds the card document and calls it, `/html` passes the request body through.
+
+Tinybrowser runs scripts because it is a browser. `/html` mounts with
+`mount(url, html, { waitUntil: "load" })`, so inline scripts and the DOM and
+canvas state they produce by the load event are in the screenshot. Timers and
+`requestAnimationFrame` scheduled but not fired when load arrives do not
+advance afterwards — the screenshot does not pump the event loop — so demos
+render their final frame during load and disable chart animation.
+
+Request bodies of at least 10 MiB reach the engines, because demos inline
+Mermaid and similar libraries. Chromium rejects bodies above 64 MiB with
+`413`. Tinybrowser's wasm mount has its own 8 MiB document cap: a larger
+document fails the navigation (`500` in the gallery), so keep an
+inline-library demo under 8 MiB even though the transport accepts more.
+
+### Gallery runner
+
+```sh
+cd demos/runner
+bun run gallery.ts --pages ../pages/dist --engines chromium,tinybrowser,takumi,satori --out ../../results/demos
+```
+
+The runner starts the same engine processes as `runner/bench` (registry,
+commands and PID process-group teardown are imported, not copied), POSTs every
+top-level `*.html`, and writes `<out>/<demo>/<engine>.png`, or
+`<engine>.error.txt` with the status and body for a non-200 or non-PNG answer.
+`<out>/gallery.html` shows one section per demo with one column per engine,
+Chromium first as the reference, labeled with its wall time.
+`CHROMIUM_EXECUTABLE_PATH` is required when Chromium is selected.
+
 ## Runner
 
 `runner/` starts each engine, then measures:

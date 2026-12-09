@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en" data-og-ready="false">
+<head>
+<meta charset="utf-8">
+<title>GitHub stars per month</title>
+<style>
+  :root {
+    --bg: #0a0e15;
+    --panel: #101823;
+    --ink: #eef3fa;
+    --muted: #8d9db3;
+    --line: #1e2a3a;
+    --mint: #7ff0c0;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    position: relative;
+    background:
+      radial-gradient(720px 380px at 100% 0%, rgba(127, 240, 192, 0.12), transparent 68%),
+      radial-gradient(520px 320px at 0% 100%, rgba(84, 128, 255, 0.12), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font-family: Geist, sans-serif;
+  }
+
+  .card {
+    display: grid;
+    grid-template-rows: auto auto 1fr auto;
+    width: 100%;
+    height: 100%;
+    padding: 44px 64px 30px;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-transform: none;
+    color: var(--ink);
+  }
+
+  .brand::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    background: var(--mint);
+  }
+
+  .headline {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 40px;
+    margin-top: 20px;
+  }
+
+  .eyebrow {
+    display: inline-block;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(16, 24, 35, 0.7);
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #a9bace;
+  }
+
+  h1 {
+    margin: 12px 0 6px;
+    font-size: 44px;
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+  }
+
+  .sub {
+    margin: 0;
+    font-size: 18px;
+    color: var(--muted);
+  }
+
+  .sub b {
+    color: #c9d6e6;
+    font-weight: 400;
+  }
+
+  .stat {
+    text-align: right;
+    padding-bottom: 2px;
+  }
+
+  .stat .number {
+    display: block;
+    font-size: 62px;
+    line-height: 0.95;
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat .label {
+    display: block;
+    margin-top: 6px;
+    font-size: 15px;
+    color: var(--muted);
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 5px 10px;
+    border: 1px solid rgba(127, 240, 192, 0.35);
+    border-radius: 999px;
+    background: rgba(127, 240, 192, 0.10);
+    font-size: 13px;
+    color: var(--mint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chip::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mint);
+  }
+
+  .chart-panel {
+    position: relative;
+    margin-top: 16px;
+    padding: 14px 22px 10px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: linear-gradient(180deg, rgba(17, 26, 39, 0.9), rgba(11, 17, 26, 0.9));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    overflow: hidden;
+  }
+
+  .chart-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(460px 200px at 18% 0%, rgba(127, 240, 192, 0.06), transparent 70%);
+    pointer-events: none;
+  }
+
+  canvas {
+    display: block;
+    width: 1024px;
+    height: 322px;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 14px;
+    font-size: 14px;
+    color: #74869e;
+  }
+
+  .legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .legend::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--mint);
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <header>
+      <span class="brand">tinybrowser</span>
+      <span>Open source · 2026</span>
+    </header>
+
+    <div class="headline">
+      <div>
+        <span class="eyebrow">Community</span>
+        <h1>GitHub stars per month</h1>
+        <p class="sub">New stars on <b>tinybrowser/tinybrowser</b>, January to December.</p>
+      </div>
+      <div class="stat">
+        <span class="number">32,622</span>
+        <span class="label">new stars this year</span>
+        <span class="chip">+18.4% YoY</span>
+      </div>
+    </div>
+
+    <div class="chart-panel">
+      <canvas id="stars" width="1024" height="322"></canvas>
+    </div>
+
+    <footer>
+      <span class="legend">Monthly stars</span>
+      <span>Source: GitHub API · 12 Dec 2026</span>
+    </footer>
+  </div>
+
+  <script src="../node_modules/chart.js/dist/chart.umd.js"></script>
+  <script>
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const stars = [1240, 1518, 1382, 1764, 2033, 2450, 2678, 3015, 3384, 3922, 4410, 4826];
+    const highlight = stars.map((_, index) => index === stars.length - 1 ? "#7ff0c0" : "rgba(127, 240, 192, 0.52)");
+
+    new Chart(document.getElementById("stars"), {
+      type: "bar",
+      data: {
+        labels: months,
+        datasets: [{
+          label: "Stars",
+          data: stars,
+          backgroundColor: highlight,
+          borderRadius: 6,
+          borderSkipped: false,
+          barPercentage: 0.62,
+          categoryPercentage: 0.9,
+        }],
+      },
+      options: {
+        responsive: false,
+        maintainAspectRatio: false,
+        devicePixelRatio: 1,
+        animation: false,
+        layout: { padding: { top: 12, right: 4, left: 2, bottom: 0 } },
+        plugins: {
+          legend: { display: false },
+          tooltip: { enabled: false },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: {
+              color: "#93a5bb",
+              font: { family: "Geist", size: 13, weight: "500" },
+            },
+          },
+          y: {
+            beginAtZero: true,
+            suggestedMax: 5200,
+            grid: { color: "rgba(148, 170, 196, 0.10)" },
+            border: { display: false },
+            ticks: {
+              color: "#6f829a",
+              font: { family: "Geist", size: 12 },
+              padding: 8,
+              callback: (value) => Number(value).toLocaleString("en-US"),
+            },
+          },
+        },
+      },
+    });
+
+    document.documentElement.dataset.ogReady = "true";
+  </script>
+</body>
+</html>

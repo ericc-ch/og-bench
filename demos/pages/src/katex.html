@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en" data-og-ready="false">
+<head>
+<meta charset="utf-8">
+<title>Scaling laws for edge-rendered document models</title>
+<link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css">
+<style>
+  :root {
+    --paper: #fbf9f4;
+    --ink: #1b2430;
+    --muted: #6c7684;
+    --rule: #ddd6c8;
+    --accent: #a8352a;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    padding: 26px;
+    background:
+      radial-gradient(600px 300px at 100% 0%, rgba(168, 53, 42, 0.10), transparent 70%),
+      radial-gradient(520px 300px at 0% 100%, rgba(31, 58, 95, 0.10), transparent 70%),
+      #e7e1d5;
+    color: var(--ink);
+    font-family: Geist, sans-serif;
+  }
+
+  .paper {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 34px 46px 26px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--paper);
+    box-shadow: 0 24px 60px rgba(37, 31, 24, 0.18);
+    overflow: hidden;
+  }
+
+  .paper::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 4px;
+    background: linear-gradient(90deg, var(--accent), #c9772e 55%, transparent);
+  }
+
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .meta .id {
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .meta .dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #b9b2a4;
+  }
+
+  h1 {
+    margin: 12px 0 8px;
+    font-size: 42px;
+    line-height: 1.08;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+  }
+
+  .byline {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 24px;
+    font-size: 16px;
+    color: var(--muted);
+  }
+
+  .byline b {
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .abstract {
+    margin: 14px 0 0;
+    padding-top: 13px;
+    border-top: 1px solid var(--rule);
+    font-size: 16.5px;
+    line-height: 1.52;
+    color: #38424f;
+  }
+
+  .abstract b {
+    color: var(--ink);
+  }
+
+  .abstract .katex {
+    font-size: 1.03em;
+  }
+
+  .equations {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-top: 16px;
+  }
+
+  .equation {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    height: 238px;
+    padding: 16px 22px;
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(0, 0, 0, 0.015);
+  }
+
+  .equation .caption {
+    font-size: 13px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #8b8375;
+  }
+
+  .equation .body {
+    font-size: 30px;
+    line-height: 1;
+  }
+
+  .equation .katex-display {
+    margin: 0;
+  }
+
+  .equation .tag {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #f1ece1;
+    font-size: 13px;
+    color: #8b8375;
+    vertical-align: middle;
+    font-family: Geist, sans-serif;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 14px;
+    font-size: 13px;
+    color: #8e8779;
+  }
+
+  footer .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+  }
+
+  footer .badge::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+</style>
+</head>
+<body>
+  <article class="paper">
+    <div class="meta">
+      <span class="id">arXiv:2601.04217</span>
+      <span class="dot"></span>
+      <span>cs.LG</span>
+      <span class="dot"></span>
+      <span>Preprint · 8 January 2026</span>
+    </div>
+
+    <h1>Scaling laws for edge-rendered document models</h1>
+    <div class="byline">
+      <span><b>A. Rivera</b>, M. Chen, S. Okafor</span>
+      <span>Tinybrowser Research</span>
+    </div>
+
+    <p class="abstract">
+      <b>Abstract.</b> We study attention over rendered documents, where every token is grounded in a
+      painted pixel. For a document <span id="inline-n"></span> with <span id="inline-d"></span> nodes,
+      a single forward pass computes a layout embedding in <span id="inline-complexity"></span> time, then
+      predicts the next frame at <span id="inline-attn"></span>.
+    </p>
+
+    <div class="equations">
+      <figure class="equation">
+        <span class="caption">Gaussian integral</span>
+        <div class="body"><span id="eq-gaussian"></span></div>
+        <span class="tag">Eq. 1</span>
+      </figure>
+      <figure class="equation">
+        <span class="caption">Basel problem</span>
+        <div class="body"><span id="eq-basel"></span></div>
+        <span class="tag">Eq. 2</span>
+      </figure>
+    </div>
+
+    <footer>
+      <span class="badge">Typeset with KaTeX</span>
+      <span>1200 × 630 · 1 of 12</span>
+    </footer>
+  </article>
+
+  <script src="../node_modules/katex/dist/katex.min.js"></script>
+  <script>
+    const options = { throwOnError: true, strict: "error" };
+
+    katex.render(String.raw`\int_{-\infty}^{\infty} e^{-x^{2}}\,dx = \sqrt{\pi}`, document.getElementById("eq-gaussian"), { ...options, displayMode: true });
+    katex.render(String.raw`\sum_{n=1}^{\infty} \frac{1}{n^{2}} = \frac{\pi^{2}}{6}`, document.getElementById("eq-basel"), { ...options, displayMode: true });
+
+    katex.render(String.raw`D`, document.getElementById("inline-n"), options);
+    katex.render(String.raw`n`, document.getElementById("inline-d"), options);
+    katex.render(String.raw`\mathcal{O}(n \log n)`, document.getElementById("inline-complexity"), options);
+    katex.render(String.raw`\hat{y} = \operatorname{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V`, document.getElementById("inline-attn"), options);
+
+    document.documentElement.dataset.ogReady = "true";
+  </script>
+</body>
+</html>

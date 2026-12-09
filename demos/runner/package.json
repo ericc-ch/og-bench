@@ -1,0 +1,15 @@
+{
+  "name": "@og-bench/demos-runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Render demos/pages/*.html through every HTML-capable engine and write a side-by-side gallery.",
+  "scripts": {
+    "gallery": "bun run gallery.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.3",
+    "typescript": "^5.9.3"
+  }
+}

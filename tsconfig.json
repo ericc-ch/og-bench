@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["cards", "engines", "runner"]
+  "include": ["cards", "engines", "runner", "demos/runner"]
 }

@@ -1,4 +1,4 @@
-import type { TinyBrowser } from "@tinybrowser/wasm";
+import type { BrowserTab, TinyBrowser } from "@tinybrowser/wasm";
 import { instantiate } from "@tinybrowser/wasm/instantiate";
 import {
   createWorkersModules,
@@ -9,7 +9,7 @@ import {
 import coreWasm from "@tinybrowser/wasm/core.wasm";
 import core2Wasm from "@tinybrowser/wasm/core2.wasm";
 import core3Wasm from "@tinybrowser/wasm/core3.wasm";
-import { CARD_HEIGHT, CARD_WIDTH, buildCard, isCardName, type CardName } from "../../../cards/index.ts";
+import { CARD_HEIGHT, CARD_WIDTH, buildCard, isCardName } from "../../../cards/index.ts";
 import { toHtmlDocument } from "../../../cards/html.ts";
 import avatarPng from "../../../assets/avatar.png";
 import geistRegularTtf from "../../../assets/Geist-Regular.ttf";
@@ -79,13 +79,38 @@ async function loadBrowser(): Promise<LoadedBrowser> {
   return { browser: created, cold: true, setupMs };
 }
 
-// The whole per-request browser lifetime: a fresh context, a tab, the card
+// The whole per-request browser lifetime: a fresh context, a tab, the document
 // mounted with a wait for its load event, and the teardown of both. The
 // returned bytes are a copy, so they stay valid after the wasm tab and context
 // are gone. openTab(url, html) does not pump, and waitForIdle cannot observe a
 // load event that already fired, so it falls back to a 350 ms settle; mount is
 // the driver's only entry point that waits for load.
-async function renderFrame(engine: TinyBrowser, html: string): Promise<Uint8Array<ArrayBuffer>> {
+//
+// Scripts need no option: tinybrowser is a browser and runs them while parsing.
+// `mount(..., { waitUntil: "load" })` pumps until the load event. For
+// Readiness "og-ready" (the /html demos) the tab then keeps stepping its event
+// loop, so promises, timers and module top-level await keep running, until the
+// page sets <html data-og-ready="true"> or OG_READY_TIMEOUT_MS passes.
+type Readiness = "load" | "og-ready";
+
+const OG_READY_TIMEOUT_MS = 10_000;
+const OG_READY_EXPRESSION = 'document.documentElement.dataset.ogReady === "true"';
+
+class NotReadyError extends Error {}
+
+async function waitForOgReady(tab: BrowserTab): Promise<void> {
+  const deadline = performance.now() + OG_READY_TIMEOUT_MS;
+  while (tab.eval(OG_READY_EXPRESSION) !== "true") {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      throw new NotReadyError(`page did not set data-og-ready="true" within ${OG_READY_TIMEOUT_MS} ms`);
+    }
+    const step = tab.step();
+    await tab.waitForWake(Math.max(1, Math.min(step.delayMs ?? 1, remaining)));
+  }
+}
+
+async function renderFrame(engine: TinyBrowser, html: string, readiness: Readiness): Promise<Uint8Array<ArrayBuffer>> {
   const context = engine.createContext();
   try {
     const tab = context.openTab();
@@ -94,6 +119,13 @@ async function renderFrame(engine: TinyBrowser, html: string): Promise<Uint8Arra
       const navigation = await tab.mount(PAGE_URL, html, { waitUntil: "load" });
       if (!navigation.ok) {
         throw new Error(`mount failed: ${navigation.reason}`);
+      }
+      switch (readiness) {
+        case "load":
+          break;
+        case "og-ready":
+          await waitForOgReady(tab);
+          break;
       }
       return new Uint8Array(await tab.screenshot({ width: CARD_WIDTH, height: CARD_HEIGHT }));
     } finally {
@@ -104,17 +136,38 @@ async function renderFrame(engine: TinyBrowser, html: string): Promise<Uint8Arra
   }
 }
 
-async function render(card: CardName, n: number): Promise<Response> {
+// The one render path: /render builds the card document and /html supplies its
+// own document, then both take the identical browser lifetime below. The
+// builder runs after renderStart so building the card document is part of
+// renderMs, exactly like every other engine.
+async function renderDocument(buildHtml: () => string, readiness: Readiness): Promise<Response> {
   const { browser: engine, cold, setupMs } = await loadBrowser();
   const renderStart = performance.now();
-  const html = toHtmlDocument(buildCard(card, { n, avatarDataUrl: AVATAR_DATA_URL }));
-  const png = await renderFrame(engine, html);
+  let png: Uint8Array<ArrayBuffer>;
+  try {
+    png = await renderFrame(engine, buildHtml(), readiness);
+  } catch (error) {
+    if (error instanceof NotReadyError) {
+      return textResponse(504, error.message);
+    }
+    throw error;
+  }
   const renderMs = performance.now() - renderStart;
   return new Response(png, {
     headers: {
       "content-type": "image/png",
       "x-og-timing": JSON.stringify({ setupMs, renderMs }),
       "x-og-cold": String(cold),
+    },
+  });
+}
+
+function methodNotAllowed(allow: string): Response {
+  return new Response("method not allowed", {
+    status: 405,
+    headers: {
+      allow,
+      "content-type": "text/plain;charset=utf-8",
     },
   });
 }
@@ -126,6 +179,18 @@ export default {
     if (url.pathname === "/info") {
       return Response.json({ engine: ENGINE, version: VERSION });
     }
+
+    if (url.pathname === "/html") {
+      if (request.method !== "POST") {
+        return methodNotAllowed("POST");
+      }
+      const html = await request.text();
+      if (html.length === 0) {
+        return textResponse(400, "empty body: POST a full HTML document as UTF-8");
+      }
+      return renderDocument(() => html, "og-ready");
+    }
+
     if (url.pathname !== "/render") {
       return textResponse(404, `unknown path: ${url.pathname}`);
     }
@@ -141,6 +206,9 @@ export default {
     if (!parsed.ok) {
       return textResponse(400, parsed.reason);
     }
-    return render(card, parsed.n);
+    return renderDocument(() =>
+      toHtmlDocument(buildCard(card, { n: parsed.n, avatarDataUrl: AVATAR_DATA_URL })),
+      "load",
+    );
   },
 };

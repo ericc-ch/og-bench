@@ -8,6 +8,15 @@ import { buildCard, CARD_HEIGHT, CARD_WIDTH, isCardName, type CardName } from ".
 const PORT = 8800;
 const HOST = "127.0.0.1";
 
+// The document is served as a real navigation to the same URL tinybrowser mounts
+// at. setContent would document.write into about:blank, which drops the Geist
+// style the context init script installs at document start.
+const PAGE_URL = "https://og.example/";
+// Demos inline whole libraries, so /html must accept multi-megabyte documents.
+// 64 MiB is far above the largest demo and still bounds memory; above it the
+// request is rejected with 413 instead of buffering unbounded input.
+const MAX_HTML_BYTES = 64 * 1024 * 1024;
+
 const AVATAR_URL = new URL("../../assets/avatar.png", import.meta.url);
 const FONT_REGULAR_URL = new URL("../../assets/Geist-Regular.ttf", import.meta.url);
 const FONT_BOLD_URL = new URL("../../assets/Geist-Bold.ttf", import.meta.url);
@@ -31,7 +40,6 @@ interface Engine {
   readonly browser: Browser;
   readonly context: BrowserContext;
   readonly avatarDataUrl: string;
-  readonly fontFaceCss: string;
   readonly setupMs: number;
 }
 
@@ -52,11 +60,11 @@ async function startEngine(): Promise<Engine> {
     viewport: { width: CARD_WIDTH, height: CARD_HEIGHT },
     deviceScaleFactor: 1,
   });
+  await context.addInitScript(installFontFaces, fontFaceCss(regular, bold));
   return {
     browser,
     context,
     avatarDataUrl: `data:image/png;base64,${avatar.toString("base64")}`,
-    fontFaceCss: fontFaceCss(regular, bold),
     setupMs: round(performance.now() - started),
   };
 }
@@ -122,9 +130,54 @@ async function withPage<T>(context: BrowserContext, run: (page: Page) => Promise
   }
 }
 
-async function capturePng(page: Page, html: string, fontFaceCss: string): Promise<Buffer> {
-  await page.setContent(html, { waitUntil: "load" });
-  await page.addStyleTag({ content: fontFaceCss });
+// Runs in every page before its own scripts, so script-driven layout (Mermaid
+// measuring labels) sees Geist exactly like the workerd engines, which register
+// Geist before the page exists.
+function installFontFaces(css: string): void {
+  const install = (): boolean => {
+    if (document.head === null) {
+      return false;
+    }
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+    return true;
+  };
+  if (install()) {
+    return;
+  }
+  const observer = new MutationObserver(() => {
+    if (install()) {
+      observer.disconnect();
+    }
+  });
+  observer.observe(document, { childList: true, subtree: true });
+}
+
+type Readiness = "load" | "og-ready";
+
+const OG_READY_TIMEOUT_MS = 10_000;
+
+class NotReadyError extends Error {}
+
+async function capturePng(page: Page, html: string, readiness: Readiness): Promise<Buffer> {
+  await page.route(PAGE_URL, (route) =>
+    route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html }),
+  );
+  await page.goto(PAGE_URL, { waitUntil: "load" });
+  switch (readiness) {
+    case "load":
+      break;
+    case "og-ready":
+      try {
+        await page.waitForFunction(() => document.documentElement.dataset["ogReady"] === "true", null, {
+          timeout: OG_READY_TIMEOUT_MS,
+        });
+      } catch {
+        throw new NotReadyError(`page did not set data-og-ready="true" within ${OG_READY_TIMEOUT_MS} ms`);
+      }
+      break;
+  }
   await page.evaluate(async () => {
     await document.fonts.load('400 16px "Geist"');
     await document.fonts.load('700 16px "Geist"');
@@ -136,14 +189,20 @@ async function capturePng(page: Page, html: string, fontFaceCss: string): Promis
   });
 }
 
-// One page per request, from creation to close, is the whole render cost.
-async function renderPng(instance: Engine, card: CardName, n: number): Promise<Rendered> {
+// One page per request, from creation to close, is the whole render cost. The
+// builder runs after the clock starts and /render and /html share this path;
+// only the document source differs.
+async function renderDocument(instance: Engine, buildHtml: () => string, readiness: Readiness): Promise<Rendered> {
   const started = performance.now();
-  const png = await withPage(instance.context, async (page) => {
-    const html = toHtmlDocument(buildCard(card, { n, avatarDataUrl: instance.avatarDataUrl }));
-    return capturePng(page, html, instance.fontFaceCss);
-  });
+  const png = await withPage(instance.context, (page) => capturePng(page, buildHtml(), readiness));
   return { png, renderMs: round(performance.now() - started) };
+}
+
+async function renderPng(instance: Engine, card: CardName, n: number): Promise<Rendered> {
+  return renderDocument(instance, () =>
+    toHtmlDocument(buildCard(card, { n, avatarDataUrl: instance.avatarDataUrl })),
+    "load",
+  );
 }
 
 async function handleRender(url: URL, response: ServerResponse): Promise<void> {
@@ -176,8 +235,99 @@ function handleInfo(response: ServerResponse): void {
   response.end(body);
 }
 
+type BodyResult =
+  | { readonly ok: true; readonly html: string }
+  | { readonly ok: false; readonly status: number; readonly reason: string };
+
+// Reads the whole request body as UTF-8. Chunks above the cap are discarded
+// while the rest of the body drains, so the client gets a clean 413.
+function readHtmlBody(request: IncomingMessage): Promise<BodyResult> {
+  return new Promise<BodyResult>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let tooLarge = false;
+    request.on("data", (chunk: Buffer) => {
+      if (tooLarge) {
+        return;
+      }
+      bytes += chunk.byteLength;
+      if (bytes > MAX_HTML_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      if (tooLarge) {
+        resolve({
+          ok: false,
+          status: 413,
+          reason: `body exceeds ${MAX_HTML_BYTES} bytes`,
+        });
+        return;
+      }
+      resolve({ ok: true, html: Buffer.concat(chunks).toString("utf8") });
+    });
+    request.on("error", reject);
+  });
+}
+
+// Same page lifetime as /render (fresh page navigated to PAGE_URL, Geist installed by the context init
+// script, fonts.ready, 1200x630 clip), plus the og-ready wait after load.
+async function handleHtml(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  const body = await readHtmlBody(request);
+  if (!body.ok) {
+    response.writeHead(body.status, { "content-type": "text/plain; charset=utf-8" });
+    response.end(`${body.reason}\n`);
+    return;
+  }
+  if (body.html.length === 0) {
+    badRequest(response, "empty body: POST a full HTML document as UTF-8");
+    return;
+  }
+
+  const isCold = claimSetup();
+
+  const instance = await engine();
+  let rendered: Rendered;
+  try {
+    rendered = await renderDocument(instance, () => body.html, "og-ready");
+  } catch (error) {
+    if (error instanceof NotReadyError) {
+      response.writeHead(504, { "content-type": "text/plain; charset=utf-8" });
+      response.end(`${error.message}\n`);
+      return;
+    }
+    throw error;
+  }
+  const { png, renderMs } = rendered;
+
+  response.writeHead(200, {
+    "content-type": "image/png",
+    "content-length": png.length,
+    "x-og-timing": JSON.stringify({
+      setupMs: isCold ? instance.setupMs : 0,
+      renderMs,
+    }),
+    "x-og-cold": isCold ? "true" : "false",
+  });
+  response.end(png);
+}
+
 async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? "/", `http://${HOST}:${PORT}`);
+
+  if (url.pathname === "/html") {
+    if (request.method !== "POST") {
+      response.writeHead(405, { "content-type": "text/plain; charset=utf-8", allow: "POST" });
+      response.end("method not allowed\n");
+      return;
+    }
+    await handleHtml(request, response);
+    return;
+  }
+
   if (request.method !== "GET") {
     response.writeHead(405, { "content-type": "text/plain; charset=utf-8", allow: "GET" });
     response.end("method not allowed\n");

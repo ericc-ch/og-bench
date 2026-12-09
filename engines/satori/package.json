@@ -8,7 +8,8 @@
   },
   "dependencies": {
     "@resvg/resvg-wasm": "2.6.2",
-    "satori": "0.32.0"
+    "satori": "0.32.0",
+    "satori-html": "0.3.2"
   },
   "devDependencies": {
     "wrangler": "^4.171.1"
