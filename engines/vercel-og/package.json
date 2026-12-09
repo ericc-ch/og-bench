@@ -1,0 +1,17 @@
+{
+  "name": "@og-bench/engine-vercel-og",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "patch": "node scripts/patch.mjs",
+    "postinstall": "node scripts/patch.mjs"
+  },
+  "dependencies": {
+    "@vercel/og": "1.0.1"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

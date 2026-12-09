@@ -1,0 +1,15 @@
+{
+  "name": "@og-bench/runner-bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Engine-agnostic benchmark runner for og-bench: warm latency, cold start, bundle size, summary.",
+  "scripts": {
+    "bench": "bun run bench.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.3",
+    "typescript": "^5.9.3"
+  }
+}

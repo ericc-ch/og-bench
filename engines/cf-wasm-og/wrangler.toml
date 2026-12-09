@@ -1,0 +1,11 @@
+name = "og-bench-cf-wasm-og"
+main = "src/worker.ts"
+compatibility_date = "2026-11-01"
+
+[dev]
+port = 8805
+
+[[rules]]
+type = "Data"
+globs = ["**/*.ttf", "**/*.png"]
+fallthrough = true

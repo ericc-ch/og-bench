@@ -1,0 +1,16 @@
+{
+  "name": "@og-bench/fidelity",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "compare": "bun run compare.ts"
+  },
+  "dependencies": {
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/pngjs": "6.0.5"
+  }
+}

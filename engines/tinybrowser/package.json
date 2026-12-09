@@ -1,0 +1,16 @@
+{
+  "name": "@og-bench/engine-tinybrowser",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@tinybrowser/wasm": "0.0.19"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

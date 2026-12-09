@@ -1,0 +1,16 @@
+{
+  "name": "@og-bench/engine-satori",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "2.6.2",
+    "satori": "0.32.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

@@ -1,0 +1,182 @@
+// Warm latency: start every selected engine, warm up, then measure rounds with
+// the engine order rotated per round so no engine keeps a positional advantage.
+// Every sample goes to samples.jsonl; the last valid PNG per engine+card goes
+// to png/<engine>/<card>.png for the fidelity pass.
+
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { CardName } from "../../cards/index.ts";
+import type { ResolvedEngine } from "./engines.ts";
+import { isPng, requestRender } from "./http.ts";
+import { startEngine, type RunningEngine } from "./process.ts";
+import { createRequestCounter } from "./selection.ts";
+import type { WarmRunConfig, WarmSample } from "./types.ts";
+
+const MAX_LOGGED_ERRORS = 20;
+
+export interface WarmOptions {
+  readonly outDir: string;
+  readonly engines: readonly ResolvedEngine[];
+  readonly cards: readonly CardName[];
+  readonly warmupRounds: number;
+  readonly runs: number;
+  readonly readyTimeoutMs: number;
+  readonly requestTimeoutMs: number;
+  readonly portFreeTimeoutMs: number;
+}
+
+interface LastPng {
+  readonly engine: string;
+  readonly card: string;
+  readonly n: number;
+  readonly png: Uint8Array;
+}
+
+export async function runWarm(options: WarmOptions): Promise<void> {
+  const startedAt = new Date().toISOString();
+  mkdirSync(path.join(options.outDir, "png"), { recursive: true });
+  const samplesPath = path.join(options.outDir, "samples.jsonl");
+  writeFileSync(samplesPath, "");
+
+  const nextN = createRequestCounter();
+  const running = new Map<string, RunningEngine>();
+  const lastPng = new Map<string, LastPng>();
+  const totalRounds = options.runs;
+  let warmupErrors = 0;
+  let measuredSamples = 0;
+  let measuredErrors = 0;
+  let loggedErrors = 0;
+
+  const logError = (label: string, message: string): void => {
+    loggedErrors += 1;
+    if (loggedErrors <= MAX_LOGGED_ERRORS) {
+      console.error(`error: ${label}: ${message}`);
+    } else if (loggedErrors === MAX_LOGGED_ERRORS + 1) {
+      console.error(`error: further error lines suppressed after ${MAX_LOGGED_ERRORS}`);
+    }
+  };
+
+  try {
+    for (const engine of options.engines) {
+      const started = await startEngine(engine, {
+        logDir: path.join(options.outDir, "logs"),
+        logFileName: `${engine.id}.log`,
+        readyTimeoutMs: options.readyTimeoutMs,
+        portFreeTimeoutMs: options.portFreeTimeoutMs,
+      });
+      running.set(engine.id, started);
+      console.log(
+        `engine ${engine.id} ready on port ${engine.port} in ${started.readyMs.toFixed(1)} ms ` +
+          `(version ${started.info.version}, pid ${started.pid})`,
+      );
+    }
+
+    for (let round = 0; round < options.warmupRounds; round += 1) {
+      for (const card of options.cards) {
+        for (const engine of rotated(options.engines, round)) {
+          const n = nextN();
+          const result = await requestRender(
+            running.get(engine.id)!.baseUrl,
+            card,
+            n,
+            options.requestTimeoutMs,
+          );
+          if (result.error !== null) {
+            warmupErrors += 1;
+            logError(`warmup ${engine.id}/${card} n=${n}`, result.error);
+          }
+        }
+      }
+      console.log(`warmup round ${round + 1}/${options.warmupRounds} done`);
+    }
+
+    for (let round = 0; round < totalRounds; round += 1) {
+      for (const card of options.cards) {
+        for (const engine of rotated(options.engines, round)) {
+          const n = nextN();
+          const result = await requestRender(
+            running.get(engine.id)!.baseUrl,
+            card,
+            n,
+            options.requestTimeoutMs,
+          );
+          const sample: WarmSample = {
+            engine: engine.id,
+            card,
+            round,
+            n,
+            wallMs: result.wallMs,
+            status: result.status,
+            cold: result.cold,
+            timing: result.timing,
+            pngBytes: result.pngBytes,
+            error: result.error,
+            at: new Date().toISOString(),
+          };
+          appendFileSync(samplesPath, `${JSON.stringify(sample)}\n`);
+          measuredSamples += 1;
+
+          if (result.error !== null) {
+            measuredErrors += 1;
+            logError(`warm ${engine.id}/${card} round=${round} n=${n}`, result.error);
+          }
+          if (result.status === 200 && result.png !== null && isPng(result.png)) {
+            lastPng.set(`${engine.id}/${card}`, {
+              engine: engine.id,
+              card,
+              n,
+              png: result.png,
+            });
+          }
+        }
+      }
+      console.log(
+        `round ${round + 1} of ${options.runs} done ` +
+          `(${options.cards.length * options.engines.length} requests)`,
+      );
+    }
+  } finally {
+    for (const engine of [...running.values()].reverse()) {
+      await engine.stop();
+    }
+  }
+
+  const pngManifest: Record<string, Record<string, number>> = {};
+  for (const entry of lastPng.values()) {
+    const directory = path.join(options.outDir, "png", entry.engine);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, `${entry.card}.png`), entry.png);
+    const byCard = pngManifest[entry.engine] ?? {};
+    byCard[entry.card] = entry.n;
+    pngManifest[entry.engine] = byCard;
+  }
+
+  const config: WarmRunConfig = {
+    command: "warm",
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    warmupRounds: options.warmupRounds,
+    runs: options.runs,
+    cards: options.cards,
+    engines: options.engines.map((engine) => engine.id),
+    pngManifest,
+  };
+  writeFileSync(
+    path.join(options.outDir, "run.json"),
+    `${JSON.stringify(config, null, 2)}\n`,
+  );
+
+  console.log(
+    `warm finished: ${measuredSamples} samples (${measuredErrors} errors), ` +
+      `${warmupErrors} warmup errors, ${lastPng.size} PNGs saved`,
+  );
+  console.log(`samples: ${samplesPath}`);
+}
+
+function rotated(
+  engines: readonly ResolvedEngine[],
+  round: number,
+): readonly ResolvedEngine[] {
+  const offset = round % engines.length;
+  return engines.map((_, index) => engines[(index + offset) % engines.length]!);
+}
