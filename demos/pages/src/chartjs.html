@@ -232,6 +232,9 @@
 
   <script src="../node_modules/chart.js/dist/chart.umd.js"></script>
   <script>
+    (async () => {
+    await document.fonts.load('500 13px Geist');
+    await document.fonts.load('12px Geist');
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const stars = [1240, 1518, 1382, 1764, 2033, 2450, 2678, 3015, 3384, 3922, 4410, 4826];
     const highlight = stars.map((_, index) => index === stars.length - 1 ? "#7ff0c0" : "rgba(127, 240, 192, 0.52)");
@@ -286,6 +289,7 @@
     });
 
     document.documentElement.dataset.ogReady = "true";
+    })();
   </script>
 </body>
 </html>

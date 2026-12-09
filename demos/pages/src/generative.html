@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" data-og-ready="false">
+<head>
+<meta charset="utf-8">
+<title>Generative cover</title>
+<style>
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    position: relative;
+    background: #0b0a10;
+    color: #fbf7ef;
+    font-family: Geist, sans-serif;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+  }
+
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgba(11, 10, 16, 0.92) 0%, rgba(11, 10, 16, 0.72) 46%, rgba(11, 10, 16, 0) 78%);
+  }
+
+  .copy {
+    position: absolute;
+    left: 72px;
+    top: 0;
+    bottom: 0;
+    width: 620px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .kicker {
+    font-size: 15px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #f7b267;
+  }
+
+  h1 {
+    margin: 18px 0 20px;
+    font-size: 60px;
+    line-height: 1.02;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+  }
+
+  .meta {
+    font-size: 19px;
+    color: #c8c1b4;
+  }
+
+  .seed {
+    position: absolute;
+    right: 40px;
+    bottom: 30px;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    color: rgba(251, 247, 239, 0.6);
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+  <canvas id="art" width="1200" height="630"></canvas>
+  <div class="scrim"></div>
+  <div class="copy">
+    <span class="kicker">Field notes · Part 3</span>
+    <h1 id="title">Every post gets its own painting</h1>
+    <span class="meta">Seeded from the title, drawn on a canvas at render time.</span>
+  </div>
+  <span class="seed" id="seed"></span>
+
+  <script>
+    function hash(text) {
+      let h = 2166136261;
+      for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    function mulberry32(seed) {
+      return () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const title = document.getElementById("title").textContent;
+    const seed = hash(title);
+    const random = mulberry32(seed);
+    document.getElementById("seed").textContent = `seed ${seed.toString(16).padStart(8, "0")}`;
+
+    const canvas = document.getElementById("art");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const palettes = [
+      ["#f7b267", "#f79d65", "#f4845f", "#f27059", "#f25c54"],
+      ["#7ff0c0", "#4cc9f0", "#4895ef", "#560bad", "#f72585"],
+      ["#ffd166", "#06d6a0", "#118ab2", "#ef476f", "#fcf6bd"],
+    ];
+    const palette = palettes[seed % palettes.length];
+
+    const glow = ctx.createRadialGradient(W * 0.78, H * 0.4, 10, W * 0.78, H * 0.4, 520);
+    glow.addColorStop(0, "rgba(247, 178, 103, 0.22)");
+    glow.addColorStop(1, "rgba(11, 10, 16, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    const f1 = 0.002 + random() * 0.004;
+    const f2 = 0.002 + random() * 0.004;
+    const twist = 1.5 + random() * 2.5;
+    const angle = (x, y) =>
+      Math.sin(x * f1 + Math.cos(y * f2) * twist) * Math.PI + Math.cos(y * f1 * 0.7) * 1.2;
+
+    ctx.lineCap = "round";
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 900; i++) {
+      let x = W * 0.35 + random() * W * 0.7;
+      let y = random() * H;
+      ctx.strokeStyle = palette[Math.floor(random() * palette.length)];
+      ctx.globalAlpha = 0.08 + random() * 0.22;
+      ctx.lineWidth = 0.6 + random() * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      const steps = 40 + Math.floor(random() * 80);
+      for (let s = 0; s < steps; s++) {
+        const a = angle(x, y);
+        x += Math.cos(a) * 4;
+        y += Math.sin(a) * 4;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+    for (let i = 0; i < 26; i++) {
+      const x = W * 0.5 + random() * W * 0.5;
+      const y = random() * H;
+      const r = 2 + random() * 7;
+      ctx.globalAlpha = 0.5 + random() * 0.5;
+      ctx.fillStyle = palette[i % palette.length];
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    document.documentElement.dataset.ogReady = "true";
+  </script>
+</body>
+</html>

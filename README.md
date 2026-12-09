@@ -154,3 +154,18 @@ Chromium first as the reference, labeled with its wall time.
   excluded), raw bytes; Cloudflare's limit is 64 MiB uncompressed.
 
 Results go to `results/<timestamp>/` as JSON plus a generated report.
+
+## Figures
+
+`figures/build.ts` renders the blog figures from a results directory (and,
+optionally, a demo gallery) into light and dark PNGs at 2x:
+
+```sh
+cd figures
+CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --out ../results/figures \
+  --gallery ../results/gallery5 --demo-tinybrowser "tinybrowser main (b48346d)"
+```
+
+Fidelity overlays reuse the fidelity comparison settings (pixelmatch threshold
+0.1, anti-aliasing counted) and fail if their mismatch count differs from
+`summary.json`.

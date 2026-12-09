@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-og-ready="false">
+<head>
+<meta charset="utf-8">
+<title>Weekly downloads</title>
+<style>
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    background: #f7f6f2;
+    color: #15151a;
+    font-family: Geist, sans-serif;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 52px 64px 40px;
+  }
+
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .pkg {
+    font-size: 18px;
+    color: #6c6a73;
+  }
+
+  .pkg b {
+    color: #c2410c;
+    font-weight: 700;
+  }
+
+  h1 {
+    margin: 10px 0 0;
+    font-size: 48px;
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+  }
+
+  .big {
+    text-align: right;
+  }
+
+  .big b {
+    display: block;
+    font-size: 56px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .big span {
+    font-size: 16px;
+    color: #6c6a73;
+  }
+
+  svg {
+    display: block;
+    margin-top: auto;
+  }
+
+  .axis text {
+    font-family: Geist, sans-serif;
+    font-size: 13px;
+    fill: #6c6a73;
+  }
+
+  .axis path,
+  .axis line {
+    stroke: #d9d6cc;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <div>
+        <div class="pkg">npm · <b>@tinybrowser/wasm</b></div>
+        <h1>Weekly downloads</h1>
+      </div>
+      <div class="big"><b id="last"></b><span>last week</span></div>
+    </div>
+    <svg id="chart" width="1072" height="360"></svg>
+  </div>
+
+  <script src="../node_modules/d3/dist/d3.min.js"></script>
+  <script>
+    const start = new Date(Date.UTC(2026, 0, 5));
+    const weeks = 48;
+    let level = 900;
+    const data = [];
+    for (let i = 0; i < weeks; i++) {
+      level = level * (1.045 + Math.sin(i / 3) * 0.05) + (i === 30 ? 4000 : 0);
+      data.push({ date: new Date(start.getTime() + i * 7 * 86400000), value: Math.round(level) });
+    }
+    document.getElementById("last").textContent = d3.format(",")(data[data.length - 1].value);
+
+    const svg = d3.select("#chart");
+    const width = +svg.attr("width");
+    const height = +svg.attr("height");
+    const margin = { top: 16, right: 16, bottom: 32, left: 56 };
+
+    const x = d3.scaleUtc()
+      .domain(d3.extent(data, (d) => d.date))
+      .range([margin.left, width - margin.right]);
+    const y = d3.scaleLinear()
+      .domain([0, d3.max(data, (d) => d.value) * 1.08])
+      .nice()
+      .range([height - margin.bottom, margin.top]);
+
+    const gradient = svg.append("defs").append("linearGradient")
+      .attr("id", "fill").attr("x1", 0).attr("y1", 0).attr("x2", 0).attr("y2", 1);
+    gradient.append("stop").attr("offset", "0%").attr("stop-color", "#f97316").attr("stop-opacity", 0.35);
+    gradient.append("stop").attr("offset", "100%").attr("stop-color", "#f97316").attr("stop-opacity", 0);
+
+    svg.append("g")
+      .attr("class", "axis")
+      .attr("transform", `translate(${margin.left},0)`)
+      .call(d3.axisLeft(y).ticks(5).tickSize(-(width - margin.left - margin.right)).tickFormat(d3.format("~s")))
+      .call((g) => g.select(".domain").remove())
+      .call((g) => g.selectAll(".tick line").attr("stroke-opacity", 0.7));
+
+    svg.append("g")
+      .attr("class", "axis")
+      .attr("transform", `translate(0,${height - margin.bottom})`)
+      .call(d3.axisBottom(x).ticks(d3.utcMonth.every(2)).tickFormat(d3.utcFormat("%b")).tickSizeOuter(0));
+
+    svg.append("path")
+      .datum(data)
+      .attr("fill", "url(#fill)")
+      .attr("d", d3.area().x((d) => x(d.date)).y0(y(0)).y1((d) => y(d.value)).curve(d3.curveMonotoneX));
+
+    svg.append("path")
+      .datum(data)
+      .attr("fill", "none")
+      .attr("stroke", "#ea580c")
+      .attr("stroke-width", 3)
+      .attr("d", d3.line().x((d) => x(d.date)).y((d) => y(d.value)).curve(d3.curveMonotoneX));
+
+    const spike = data[30];
+    svg.append("circle")
+      .attr("cx", x(spike.date)).attr("cy", y(spike.value)).attr("r", 6)
+      .attr("fill", "#ea580c").attr("stroke", "#f7f6f2").attr("stroke-width", 3);
+    svg.append("text")
+      .attr("x", x(spike.date) - 12).attr("y", y(spike.value) - 14)
+      .attr("text-anchor", "end")
+      .attr("font-family", "Geist, sans-serif").attr("font-size", 15).attr("fill", "#15151a")
+      .text("Hacker News front page");
+
+    document.documentElement.dataset.ogReady = "true";
+  </script>
+</body>
+</html>

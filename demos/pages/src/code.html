@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" data-og-ready="false">
+<head>
+<meta charset="utf-8">
+<title>Code snippet</title>
+<link rel="stylesheet" href="../node_modules/@highlightjs/cdn-assets/styles/github-dark.min.css">
+<style>
+  @font-face {
+    font-family: "Geist Mono";
+    font-weight: 400;
+    src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Regular.ttf") format("truetype");
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+  }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #6d28d9 0%, #db2777 55%, #f59e0b 100%);
+    font-family: Geist, sans-serif;
+  }
+
+  .window {
+    width: 1040px;
+    border-radius: 18px;
+    background: #0d1117;
+    box-shadow: 0 40px 80px rgba(30, 0, 40, 0.45);
+    overflow: hidden;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 16px 20px;
+    background: #161b22;
+  }
+
+  .dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+  }
+
+  .file {
+    margin-left: 14px;
+    font-size: 15px;
+    color: #8b949e;
+  }
+
+  pre {
+    margin: 0;
+    padding: 26px 30px 30px;
+  }
+
+  code.hljs {
+    padding: 0;
+    background: transparent;
+    font-family: "Geist Mono", ui-monospace, monospace;
+    font-size: 21px;
+    line-height: 1.5;
+  }
+
+  .caption {
+    padding: 0 30px 24px;
+    font-size: 17px;
+    color: #8b949e;
+  }
+
+  .caption b {
+    color: #e6edf3;
+    font-weight: 700;
+  }
+</style>
+</head>
+<body>
+  <div class="window">
+    <div class="bar">
+      <span class="dot" style="background:#ff5f57"></span>
+      <span class="dot" style="background:#febc2e"></span>
+      <span class="dot" style="background:#28c840"></span>
+      <span class="file">webidl.rs</span>
+    </div>
+<pre><code id="code" class="language-rust">// https://webidl.spec.whatwg.org/#js-overloads
+pub(crate) struct Optional&lt;T&gt;(pub(crate) Option&lt;T&gt;);
+
+fn from_param(params: &amp;mut ParamsAccessor) -&gt; Result&lt;Self&gt; {
+    if params.is_empty() {
+        return Ok(Self(None));
+    }
+    let value = params.arg();
+    if value.is_undefined() {
+        return Ok(Self(None)); // undefined means "missing"
+    }
+    Ok(Self(Some(T::from_js(params.ctx(), value)?)))
+}</code></pre>
+    <div class="caption"><b>TIL:</b> <code>undefined</code> for an optional WebIDL argument is not NaN.</div>
+  </div>
+
+  <script src="../node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
+  <script>
+    (async () => {
+      hljs.highlightElement(document.getElementById("code"));
+      await document.fonts.load('21px "Geist Mono"');
+      document.documentElement.dataset.ogReady = "true";
+    })();
+  </script>
+</body>
+</html>

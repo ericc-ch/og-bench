@@ -7,9 +7,13 @@
     "screenshot": "bun run screenshot.ts"
   },
   "dependencies": {
+    "@highlightjs/cdn-assets": "11.11.1",
     "chart.js": "4.6.3",
+    "d3": "7.9.0",
+    "geist": "1.9.2",
     "katex": "0.19.1",
-    "mermaid": "12.4.1"
+    "mermaid": "12.4.1",
+    "qrcode-generator": "1.4.4"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
