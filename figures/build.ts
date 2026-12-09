@@ -35,7 +35,9 @@ const ENGINES: readonly Engine[] = [
   { id: "next-og", name: "next/og", role: "other" },
 ];
 
-const FIDELITY_ENGINES = ["tinybrowser", "takumi", "satori", "vercel-og"] as const;
+const FIDELITY_ENGINES = ["tinybrowser", "takumi", "satori"] as const;
+const FIGURE_WIDTH = 1200;
+const FIGURE_HEIGHT = 900;
 const DEMO_ENGINES = ["chromium", "tinybrowser", "takumi", "satori"] as const;
 
 const USAGE = `Usage: bun run build.ts --run DIR --out DIR [--gallery DIR --demo-tinybrowser LABEL]
@@ -44,6 +46,11 @@ const USAGE = `Usage: bun run build.ts --run DIR --out DIR [--gallery DIR --demo
   --out DIR               where figures are written
   --gallery DIR           demo gallery directory (demos/runner output)
   --demo-tinybrowser TEXT the tinybrowser build the gallery used, shown on demo figures
+  --bidi-before FILE      wptreport of webdriver/tests/bidi before a change
+  --bidi-after FILE       wptreport of webdriver/tests/bidi after it
+  --bidi-before-name TEXT label for the before run
+  --bidi-after-name TEXT  label for the after run
+  --bidi-title TEXT       title of the BiDi figure
 
 Needs CHROMIUM_EXECUTABLE_PATH to screenshot the figures.`;
 
@@ -52,6 +59,15 @@ interface Options {
   readonly out: string;
   readonly gallery: string | null;
   readonly demoTinybrowser: string | null;
+  readonly bidi: BidiOptions | null;
+}
+
+interface BidiOptions {
+  readonly before: string;
+  readonly after: string;
+  readonly beforeName: string;
+  readonly afterName: string;
+  readonly title: string;
 }
 
 function parseOptions(argv: readonly string[]): Options {
@@ -74,7 +90,16 @@ function parseOptions(argv: readonly string[]): Options {
   if ((gallery === null) !== (demoTinybrowser === null)) {
     throw new Error(`--gallery and --demo-tinybrowser go together\n\n${USAGE}`);
   }
-  return { run: resolve(run), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser };
+  const bidiFlags = ["bidi-before", "bidi-after", "bidi-before-name", "bidi-after-name", "bidi-title"].map((name) => flags.get(name));
+  let bidi: BidiOptions | null = null;
+  if (bidiFlags.some((value) => value !== undefined)) {
+    const [before, after, beforeName, afterName, title] = bidiFlags;
+    if (before === undefined || after === undefined || beforeName === undefined || afterName === undefined || title === undefined) {
+      throw new Error(`the --bidi-* flags go together\n\n${USAGE}`);
+    }
+    bidi = { before: resolve(before), after: resolve(after), beforeName, afterName, title };
+  }
+  return { run: resolve(run), out: resolve(out), gallery: gallery === null ? null : resolve(gallery), demoTinybrowser, bidi };
 }
 
 interface Stat {
@@ -171,16 +196,17 @@ const STYLE = `
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--surface); }
 body { font-family: Geist, sans-serif; color: var(--text-primary); }
-.figure { width: 1200px; padding: 40px 48px 32px; background: var(--surface); }
-h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
-.subtitle { margin: 8px 0 0; font-size: 16px; line-height: 1.45; color: var(--text-secondary); max-width: 1000px; }
-.chart { margin-top: 24px; }
-.note { margin-top: 18px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.figure { width: FIGURE_WIDTHpx; height: FIGURE_HEIGHTpx; overflow: hidden; display: flex; flex-direction: column;
+  padding: 44px 48px 30px; background: var(--surface); }
+h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.025em; }
+.subtitle { margin: 10px 0 0; font-size: 19px; line-height: 1.45; color: var(--text-secondary); max-width: 1080px; }
+.chart { margin-top: 30px; }
+.note { margin-top: auto; padding-top: 16px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
 svg text { font-family: Geist, sans-serif; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 24px; margin-top: 24px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; margin-top: 22px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px 28px; margin-top: 24px; }
 .tile img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--tile-border); }
-.tile .cap { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font-size: 15px; }
+.tile .cap { display: flex; justify-content: space-between; gap: 12px; margin-top: 7px; font-size: 16px; }
 .tile .cap b { font-weight: 700; }
 .tile .cap span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .error { aspect-ratio: 1200 / 630; display: flex; flex-direction: column; justify-content: center; gap: 10px;
@@ -190,14 +216,17 @@ svg text { font-family: Geist, sans-serif; }
 .key { display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 24px; font-size: 15px; line-height: 1.5; color: var(--text-secondary); }
 .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: var(--diff); vertical-align: -2px; margin-right: 8px; }
 .panel-title { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
-table.heat { border-collapse: separate; border-spacing: 3px; margin-top: 24px; font-variant-numeric: tabular-nums; }
-table.heat th { font-size: 14px; font-weight: 400; color: var(--text-secondary); padding: 4px 10px; text-align: left; }
+table.heat { border-collapse: separate; border-spacing: 4px; margin-top: 30px; font-variant-numeric: tabular-nums; }
+table.heat th { font-size: 18px; font-weight: 400; color: var(--text-secondary); padding: 4px 12px; text-align: left; }
 table.heat thead th { text-align: center; }
-table.heat td { width: 118px; height: 44px; border-radius: 4px; text-align: center; font-size: 15px; }
+table.heat td { width: 128px; height: 66px; border-radius: 4px; text-align: center; font-size: 19px; }
 `;
 
 function page(theme: Theme, assets: string, body: string): string {
-  return `<!doctype html><html data-theme="${theme}"><head><meta charset="utf-8"><style>${STYLE.replaceAll("ASSETS", assets)}</style></head><body>${body}</body></html>`;
+  const style = STYLE.replaceAll("ASSETS", assets)
+    .replaceAll("FIGURE_WIDTH", String(FIGURE_WIDTH))
+    .replaceAll("FIGURE_HEIGHT", String(FIGURE_HEIGHT));
+  return `<!doctype html><html data-theme="${theme}"><head><meta charset="utf-8"><style>${style}</style></head><body>${body}</body></html>`;
 }
 
 function frame(title: string, subtitle: string, content: string, note: string): string {
@@ -219,18 +248,18 @@ interface BarOptions {
   readonly showLabels: boolean;
 }
 
-const ROW_HEIGHT = 34;
-const BAR_THICKNESS = 20;
-const VALUE_GUTTER = 84;
+const ROW_HEIGHT = 58;
+const BAR_THICKNESS = 24;
+const VALUE_GUTTER = 104;
 const RADIUS = 4;
 
-function barPath(x0: number, y: number, length: number): string {
+function barPath(x0: number, y: number, length: number, thickness: number): string {
   if (length <= 0) {
     return "";
   }
-  const r = Math.min(RADIUS, length, BAR_THICKNESS / 2);
+  const r = Math.min(RADIUS, length, thickness / 2);
   const x1 = x0 + length;
-  const y1 = y + BAR_THICKNESS;
+  const y1 = y + thickness;
   return `M${x0},${y}H${x1 - r}Q${x1},${y} ${x1},${y + r}V${y1 - r}Q${x1},${y1} ${x1 - r},${y1}H${x0}Z`;
 }
 
@@ -246,7 +275,7 @@ function fillFor(role: Role): string {
 }
 
 function horizontalBars(rows: readonly BarRow[], options: BarOptions): string {
-  const top = options.reference === undefined ? 4 : 26;
+  const top = options.reference === undefined ? 4 : 34;
   const height = top + rows.length * ROW_HEIGHT + 4;
   const plotLeft = options.showLabels ? options.labelWidth : 0;
   const plotWidth = options.width - plotLeft - VALUE_GUTTER;
@@ -258,15 +287,15 @@ function horizontalBars(rows: readonly BarRow[], options: BarOptions): string {
     const length = Math.max(scale(row.value), 2);
     const weight = row.role === "subject" ? 700 : 400;
     if (options.showLabels) {
-      parts.push(`<text x="${plotLeft - 12}" y="${y + BAR_THICKNESS / 2}" dominant-baseline="central" text-anchor="end" font-size="15" font-weight="${weight}" fill="var(--text-primary)">${escapeHtml(row.label)}</text>`);
+      parts.push(`<text x="${plotLeft - 12}" y="${y + BAR_THICKNESS / 2}" dominant-baseline="central" text-anchor="end" font-size="19" font-weight="${weight}" fill="var(--text-primary)">${escapeHtml(row.label)}</text>`);
     }
-    parts.push(`<path d="${barPath(plotLeft, y, length)}" fill="${fillFor(row.role)}"/>`);
-    parts.push(`<text x="${plotLeft + length + 8}" y="${y + BAR_THICKNESS / 2}" dominant-baseline="central" font-size="14" font-weight="${weight}" fill="var(--text-primary)">${escapeHtml(row.valueLabel)}</text>`);
+    parts.push(`<path d="${barPath(plotLeft, y, length, BAR_THICKNESS)}" fill="${fillFor(row.role)}"/>`);
+    parts.push(`<text x="${plotLeft + length + 8}" y="${y + BAR_THICKNESS / 2}" dominant-baseline="central" font-size="18" font-weight="${weight}" fill="var(--text-primary)">${escapeHtml(row.valueLabel)}</text>`);
   });
   if (options.reference !== undefined) {
     const x = plotLeft + scale(options.reference.value);
     parts.push(`<line x1="${x}" x2="${x}" y1="${top - 8}" y2="${height}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="0"/>`);
-    parts.push(`<text x="${x}" y="${top - 14}" text-anchor="middle" font-size="13" fill="var(--text-secondary)">${escapeHtml(options.reference.label)}</text>`);
+    parts.push(`<text x="${x}" y="${top - 14}" text-anchor="middle" font-size="16" fill="var(--text-secondary)">${escapeHtml(options.reference.label)}</text>`);
   }
   return `<svg width="${options.width}" height="${height}" viewBox="0 0 ${options.width} ${height}">${parts.join("")}</svg>`;
 }
@@ -289,13 +318,14 @@ function relativeFigure(summary: Summary, run: string): string {
   return frame(
     "Warm render time, relative to Chromium",
     `Geometric mean over six cards of each engine's median end-to-end request time, divided by Chromium's. Lower is faster. ${samples} timed requests per card after warmup.`,
-    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 250, max: max * 1.04, reference: { value: 1, label: "Chromium = 1.00×" }, showLabels: true })}</div>`,
+    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: max * 1.04, reference: { value: 1, label: "Chromium = 1.00×" }, showLabels: true })}</div>`,
     sourceNote(summary, run, "Time is client wall time from request sent to last PNG byte. "),
   );
 }
 
-function cardsFigure(summary: Summary, run: string): string {
-  const panels = CARDS.map((card, index) => {
+function cardFigures(summary: Summary, run: string): Map<string, string> {
+  const figures = new Map<string, string>();
+  for (const card of CARDS) {
     const rows = ENGINES.map((entry) => {
       const group = summary.warm.groups.find((candidate) => candidate.engine === entry.id && candidate.card === card);
       if (group === undefined) {
@@ -303,17 +333,18 @@ function cardsFigure(summary: Summary, run: string): string {
       }
       return { label: versioned(summary, entry.id), value: group.wallMs.p50, valueLabel: ms(group.wallMs.p50), role: entry.role };
     });
-    const max = Math.max(...rows.map((row) => row.value));
-    const showLabels = index % 2 === 0;
-    const width = showLabels ? 600 : 470;
-    return `<div><div class="panel-title" style="margin-left:${showLabels ? 210 : 0}px">${card}</div>${horizontalBars(rows, { width, labelWidth: 210, max, showLabels })}</div>`;
-  });
-  return frame(
-    "Warm render time per card",
-    "Median end-to-end request time in milliseconds. Each panel has its own scale; read the numbers, not the bar lengths, across panels.",
-    `<div style="display:grid;grid-template-columns:600px 470px;gap:26px 34px;margin-top:24px">${panels.join("")}</div>`,
-    sourceNote(summary, run, ""),
-  );
+    const samples = summary.warm.groups.find((group) => group.card === card)?.samples ?? 0;
+    figures.set(
+      `perf-card-${card}`,
+      frame(
+        `Warm render time: the “${card}” card`,
+        `Median end-to-end request time over ${samples} timed requests. Lower is faster.`,
+        `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
+        sourceNote(summary, run, ""),
+      ),
+    );
+  }
+  return figures;
 }
 
 function coldFigure(summary: Summary, run: string): string {
@@ -328,7 +359,7 @@ function coldFigure(summary: Summary, run: string): string {
   return frame(
     "First render after a cold start",
     `Median time from the worker accepting connections to the first PNG, over ${samples} fresh <code>wrangler dev</code> processes per engine. Chromium is left out: it is not a worker.`,
-    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 250, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
+    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
     sourceNote(summary, run, ""),
   );
 }
@@ -344,7 +375,7 @@ function sizeFigure(summary: Summary, run: string): string {
   return frame(
     "Worker bundle size",
     "Uncompressed size of the <code>wrangler deploy --dry-run</code> output, including both Geist font files and the avatar image every engine ships.",
-    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 250, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
+    `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
     sourceNote(summary, run, "Source maps and README files excluded. "),
   );
 }
@@ -400,6 +431,7 @@ async function fidelityFigures(summary: Summary, run: string, out: string): Prom
   const images = join(out, "img");
   await mkdir(images, { recursive: true });
   const figures = new Map<string, string>();
+  const key = `<span class="swatch"></span>Magenta pixels differ from Chromium (pixelmatch threshold ${THRESHOLD}, anti-aliasing counted); the rest is the engine's own render, desaturated.`;
   for (const card of CARDS) {
     const reference = join(run, "png", "chromium", `${card}.png`);
     await copyFile(reference, join(images, `ref-${card}.png`));
@@ -411,17 +443,23 @@ async function fidelityFigures(summary: Summary, run: string, out: string): Prom
       if (counted !== stats.mismatchedPixels) {
         throw new Error(`overlay count ${counted} != fidelity.json ${stats.mismatchedPixels} for ${id}/${card}`);
       }
-      tiles.push(`<div class="tile"><img src="img/${file}"><div class="cap"><b>${escapeHtml(versioned(summary, id))}</b><span>${percent(stats.mismatchRatio)} pixels differ · SSIM ${stats.ssim.toFixed(3)}</span></div></div>`);
+      const caption = `<div class="cap"><b>${escapeHtml(versioned(summary, id))}</b><span>${percent(stats.mismatchRatio)} differ · SSIM ${stats.ssim.toFixed(3)}</span></div>`;
+      tiles.push(`<div class="tile"><img src="img/${file}">${caption}</div>`);
+      if (id === "tinybrowser") {
+        figures.set(
+          `fidelity-${card}-tinybrowser`,
+          frame(
+            `tinybrowser vs Chromium: the “${card}” card`,
+            key,
+            `<div class="tile" style="margin-top:22px"><img src="img/${file}">${caption}</div>`,
+            sourceNote(summary, run, ""),
+          ),
+        );
+      }
     }
-    tiles.push(`<div class="key"><div><span class="swatch"></span>Pixel differs from Chromium</div><div>Everything else is the engine's own render, desaturated. pixelmatch threshold ${THRESHOLD}; anti-aliased pixels count as differences, so text edges light up even when glyphs land in the right place.</div></div>`);
     figures.set(
       `fidelity-${card}`,
-      frame(
-        `Fidelity: the “${card}” card`,
-        "Each engine's PNG compared with Chromium rendering the same card. Highlighted pixels differ from Chromium.",
-        `<div class="grid2">${tiles.join("")}</div>`,
-        sourceNote(summary, run, ""),
-      ),
+      frame(`Fidelity: the “${card}” card`, key, `<div class="grid2">${tiles.join("")}</div>`, sourceNote(summary, run, "Satori 0.29-based packages score the same as Satori 0.32. ")),
     );
   }
   return figures;
@@ -503,6 +541,90 @@ async function demoFigures(gallery: string, out: string, tinybrowserLabel: strin
   return figures;
 }
 
+interface WptReport {
+  readonly results: readonly { readonly test: string; readonly subtests: readonly { readonly status: string }[] }[];
+}
+
+interface ModuleTally {
+  readonly passed: number;
+  readonly total: number;
+}
+
+const BIDI_PREFIX = "/webdriver/tests/bidi/";
+
+async function bidiTally(path: string): Promise<Map<string, ModuleTally>> {
+  const report = JSON.parse(await readFile(path, "utf8")) as WptReport;
+  const tallies = new Map<string, ModuleTally>();
+  for (const result of report.results) {
+    if (!result.test.startsWith(BIDI_PREFIX)) {
+      throw new Error(`not a BiDi test: ${result.test}`);
+    }
+    const module = result.test.slice(BIDI_PREFIX.length).split("/")[0] ?? "";
+    const previous = tallies.get(module) ?? { passed: 0, total: 0 };
+    tallies.set(module, {
+      passed: previous.passed + result.subtests.filter((subtest) => subtest.status === "PASS").length,
+      total: previous.total + result.subtests.length,
+    });
+  }
+  return tallies;
+}
+
+function sum(tallies: Map<string, ModuleTally>): ModuleTally {
+  let passed = 0;
+  let total = 0;
+  for (const tally of tallies.values()) {
+    passed += tally.passed;
+    total += tally.total;
+  }
+  return { passed, total };
+}
+
+function groupedBars(modules: readonly string[], before: Map<string, ModuleTally>, after: Map<string, ModuleTally>): string {
+  const labelWidth = 170;
+  const width = 1104;
+  const plotWidth = width - labelWidth - 120;
+  const groupHeight = 44;
+  const thickness = 17;
+  const max = Math.max(...modules.flatMap((module) => [before.get(module)?.passed ?? 0, after.get(module)?.passed ?? 0]));
+  const parts: string[] = [];
+  const height = modules.length * groupHeight + 4;
+  parts.push(`<line x1="${labelWidth}" x2="${labelWidth}" y1="0" y2="${height}" stroke="var(--grid)" stroke-width="1"/>`);
+  modules.forEach((module, index) => {
+    const top = index * groupHeight + 6;
+    parts.push(`<text x="${labelWidth - 12}" y="${top + thickness + 1}" dominant-baseline="central" text-anchor="end" font-size="17" fill="var(--text-primary)">${escapeHtml(module)}</text>`);
+    const rows: [ModuleTally | undefined, Role, number][] = [
+      [before.get(module), "other", top],
+      [after.get(module), "subject", top + thickness + 2],
+    ];
+    for (const [tally, role, y] of rows) {
+      const passed = tally?.passed ?? 0;
+      const total = tally?.total ?? 0;
+      const length = Math.max((passed / max) * plotWidth, 2);
+      const weight = role === "subject" ? 700 : 400;
+      parts.push(`<path d="${barPath(labelWidth, y, length, thickness)}" fill="${fillFor(role)}"/>`);
+      parts.push(`<text x="${labelWidth + length + 8}" y="${y + thickness / 2}" dominant-baseline="central" font-size="15" font-weight="${weight}" fill="var(--text-primary)">${passed} / ${total}</text>`);
+    }
+  });
+  return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${parts.join("")}</svg>`;
+}
+
+async function bidiFigure(bidi: BidiOptions): Promise<string> {
+  const before = await bidiTally(bidi.before);
+  const after = await bidiTally(bidi.after);
+  const modules = [...new Set([...before.keys(), ...after.keys()])].sort(
+    (left, right) => (after.get(right)?.passed ?? 0) - (after.get(left)?.passed ?? 0),
+  );
+  const totalBefore = sum(before);
+  const totalAfter = sum(after);
+  const legend = `<div style="display:flex;gap:26px;margin-top:18px;font-size:17px;color:var(--text-secondary)"><span><span class="swatch" style="background:var(--bar-other)"></span>${escapeHtml(bidi.beforeName)}</span><span><span class="swatch" style="background:var(--bar-subject)"></span>${escapeHtml(bidi.afterName)}</span></div>`;
+  return frame(
+    bidi.title,
+    `Passing WPT subtests in <code>webdriver/tests/bidi</code>, per module: <b>${totalBefore.passed}</b> of ${totalBefore.total} before, <b>${totalAfter.passed}</b> of ${totalAfter.total} after. Same WPT checkout for both runs.`,
+    `${legend}<div class="chart" style="margin-top:14px">${groupedBars(modules, before, after)}</div>`,
+    "One local run of each commit (<code>tools/wpt/cli.py run webdriver --test-types wdspec</code>). The window between the two commits also holds other <code>main</code> commits, including maintainer follow-ups on these PRs. A file that times out before its cases run contributes no subtests, so totals differ.",
+  );
+}
+
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
   const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
@@ -515,13 +637,19 @@ async function main(): Promise<void> {
 
   const themed = new Map<string, (theme: Theme) => string>([
     ["perf-relative", () => relativeFigure(summary, options.run)],
-    ["perf-cards", () => cardsFigure(summary, options.run)],
     ["perf-cold", () => coldFigure(summary, options.run)],
     ["bundle-size", () => sizeFigure(summary, options.run)],
     ["fidelity-overview", (theme) => fidelityOverview(summary, options.run, theme)],
   ]);
+  for (const [name, html] of cardFigures(summary, options.run)) {
+    themed.set(name, () => html);
+  }
   for (const [name, html] of await fidelityFigures(summary, options.run, options.out)) {
     themed.set(name, () => html);
+  }
+  if (options.bidi !== null) {
+    const html = await bidiFigure(options.bidi);
+    themed.set("bidi", () => html);
   }
   if (options.gallery !== null && options.demoTinybrowser !== null) {
     for (const [name, html] of await demoFigures(options.gallery, options.out, options.demoTinybrowser)) {
@@ -531,7 +659,7 @@ async function main(): Promise<void> {
 
   const browser = await chromium.launch({ executablePath });
   try {
-    const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
+    const context = await browser.newContext({ viewport: { width: FIGURE_WIDTH, height: FIGURE_HEIGHT }, deviceScaleFactor: 2 });
     const tab = await context.newPage();
     for (const [name, build] of themed) {
       for (const theme of THEMES) {
@@ -541,6 +669,14 @@ async function main(): Promise<void> {
         await tab.evaluate(async () => {
           await document.fonts.ready;
         });
+        const overflow = await tab.locator(".figure").evaluate((figure) => {
+          const bottom = figure.getBoundingClientRect().bottom;
+          const children = [...figure.children].map((child) => child.getBoundingClientRect().bottom);
+          return Math.max(...children) - bottom;
+        });
+        if (overflow > 0) {
+          throw new Error(`${name}-${theme} overflows its ${FIGURE_WIDTH}x${FIGURE_HEIGHT} frame by ${Math.ceil(overflow)}px`);
+        }
         await tab.locator(".figure").screenshot({ path: join(options.out, `${name}-${theme}.png`) });
         process.stdout.write(`${name}-${theme}.png\n`);
       }
