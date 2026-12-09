@@ -159,17 +159,18 @@ Results go to `results/<timestamp>/` as JSON plus a generated report.
 
 `figures/build.ts` renders the blog figures from a results directory, a cold
 run over every card (and, optionally, a demo gallery) into light and dark PNGs
-at 2x. Figures compare four engines: Chromium, tinybrowser, Takumi with its
-renderer cache off (`takumi-nocache`), and Satori. Speed figures use cold first
+at 2x. Figures compare five engines: Chromium, tinybrowser, Takumi with its
+renderer cache off (`takumi-nocache`), Satori 0.32, and @vercel/og (Satori 0.29
+with an older resvg; same pixels, faster blur). Speed figures use cold first
 renders only:
 
 ```sh
 cd runner/bench
-bun run bench.ts cold --engines chromium,tinybrowser,takumi-nocache,satori \
-  --cards all --repeats 10 --out ../../results/run5-cold
-bun run bench.ts summarize ../../results/run5-cold
+bun run bench.ts cold --engines chromium,tinybrowser,takumi-nocache,satori,vercel-og \
+  --cards all --repeats 10 --out ../../results/run6-cold
+bun run bench.ts summarize ../../results/run6-cold
 cd ../../figures
-CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --cold ../results/run5-cold \
+CHROMIUM_EXECUTABLE_PATH=... bun run build.ts --run ../results/run4 --cold ../results/run6-cold \
   --out ../results/figures --gallery ../results/gallery5 --demo-tinybrowser "tinybrowser main (b48346d)"
 ```
 

@@ -29,6 +29,7 @@ const ENGINES: readonly Engine[] = [
   { id: "tinybrowser", name: "tinybrowser", role: "subject" },
   { id: "takumi-nocache", name: "Takumi", role: "other" },
   { id: "satori", name: "Satori", role: "other" },
+  { id: "vercel-og", name: "@vercel/og", role: "other" },
 ];
 
 const FIDELITY_ENGINES = ["tinybrowser", "takumi-nocache", "satori"] as const;
@@ -196,7 +197,7 @@ h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.025em; }
 .subtitle { margin: 10px 0 0; font-size: 19px; line-height: 1.45; color: var(--text-secondary); max-width: 1080px; }
 .chart { margin-top: 30px; }
 .preview { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.preview img { display: block; width: 560px; border-radius: 8px; border: 1px solid var(--tile-border); }
+.preview img { display: block; width: 480px; border-radius: 8px; border: 1px solid var(--tile-border); }
 .preview span { font-size: 15px; line-height: 1.5; color: var(--text-secondary); text-align: center; }
 .note { margin-top: auto; padding-top: 16px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
 svg text { font-family: Geist, sans-serif; }
@@ -302,6 +303,7 @@ function sourceNote(summary: Summary, run: string, extra: string): string {
   return `${extra}og-bench <code>${escapeHtml(basename(run))}</code>, ${date}. Local <code>wrangler dev</code> (workerd) on ${escapeHtml(summary.environment.host.cpuModel)}; Chromium via Playwright on the same machine.`;
 }
 
+const RESVG_NOTE = "Satori 0.32 rasterizes with @resvg/resvg-wasm 2.6.2; @vercel/og 1.0.1 bundles Satori 0.29 with resvg-wasm 2.4.1, whose blur is about 6× faster on the shadow card's oversized filter region.";
 const COLD_SUBTITLE = "Takumi runs with its renderer cache off. Chromium is a local Playwright browser launched with the process, not a Worker.";
 
 function coldGroup(cold: Summary, id: string, card: string) {
@@ -327,7 +329,7 @@ function cardFigures(summary: Summary, cold: Summary, run: string, coldRun: stri
         `Cold render time: the “${card}” card`,
         `Median time to the first PNG from a freshly started engine, over ${samples} fresh processes. Lower is faster. ${COLD_SUBTITLE}`,
         `${preview}<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-        sourceNote(cold, coldRun, "Time is client wall time from request sent to last PNG byte. "),
+        sourceNote(cold, coldRun, `Time is client wall time from request sent to last PNG byte. ${RESVG_NOTE} `),
       ),
     );
   }
@@ -345,7 +347,7 @@ function coldFigure(summary: Summary, cold: Summary, coldRun: string): string {
     "Cold render time, all six cards",
     `Geometric mean over six cards of the median time to the first PNG from a freshly started engine, ${samples} fresh processes per card. Lower is faster. ${COLD_SUBTITLE}`,
     `<div class="chart">${horizontalBars(rows, { width: 1104, labelWidth: 300, max: Math.max(...rows.map((row) => row.value)), showLabels: true })}</div>`,
-    sourceNote(cold, coldRun, "Time is client wall time from request sent to last PNG byte. "),
+    sourceNote(cold, coldRun, `Time is client wall time from request sent to last PNG byte. ${RESVG_NOTE} `),
   );
 }
 
@@ -444,7 +446,7 @@ async function fidelityFigures(summary: Summary, run: string, out: string): Prom
     }
     figures.set(
       `fidelity-${card}`,
-      frame(`Fidelity: the “${card}” card`, key, `<div class="grid2">${tiles.join("")}</div>`, sourceNote(summary, run, "")),
+      frame(`Fidelity: the “${card}” card`, key, `<div class="grid2">${tiles.join("")}</div>`, sourceNote(summary, run, "@vercel/og 1.0.1 (Satori 0.29) matches Satori 0.32 pixel for pixel on every card. ")),
     );
   }
   return figures;
@@ -477,7 +479,7 @@ function fidelityOverview(summary: Summary, run: string, theme: Theme): string {
     .join("");
   return frame(
     "Pixels that differ from Chromium",
-    "Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. Darker is further from Chromium.",
+    "Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. Darker is further from Chromium. @vercel/og 1.0.1 (Satori 0.29) matches Satori 0.32 on every card.",
     `<table class="heat"><thead>${head}</thead><tbody>${body}</tbody></table>`,
     sourceNote(summary, run, ""),
   );
