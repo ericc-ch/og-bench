@@ -8,7 +8,7 @@ never imports engine code: every engine is an HTTP server with `GET /info` and
 
 ```
 bun run bench.ts warm      [flags]   # warm latency, samples.jsonl + PNGs
-bun run bench.ts cold      [flags]   # fresh-process readiness and first render
+bun run bench.ts cold      [flags]   # fresh-process TCP readiness and first render
 bun run bench.ts size      [flags]   # wrangler dry-run bundle, raw + gzip -9
 bun run bench.ts summarize <DIR>     # summary.json + summary.md
 ```
@@ -19,17 +19,23 @@ tables in `bench.ts`, which is the single source of truth for the help output.
 
 ## Engine registry
 
-`engines.ts` lists the seven engines and their fixed ports:
+`engines.ts` lists the eight engines, their directories and their fixed ports:
 
-| id | port | start |
-|---|---|---|
-| chromium | 8800 | `bun run start` in `engines/chromium` (reads `scripts.start`) |
-| tinybrowser | 8801 | `bunx wrangler dev --port 8801` |
-| takumi | 8802 | `bunx wrangler dev --port 8802` |
-| satori | 8803 | `bunx wrangler dev --port 8803` |
-| vercel-og | 8804 | `bunx wrangler dev --port 8804` |
-| cf-wasm-og | 8805 | `bunx wrangler dev --port 8805` |
-| next-og | 8806 | `bunx wrangler dev --port 8806` |
+| id | port | directory | start |
+|---|---|---|---|
+| chromium | 8800 | `engines/chromium` | `bun run start` (reads `scripts.start`) |
+| tinybrowser | 8801 | `engines/tinybrowser` | `bunx wrangler dev --port 8801` |
+| takumi | 8802 | `engines/takumi` | `bunx wrangler dev --port 8802` |
+| takumi-nocache | 8807 | `engines/takumi-nocache` | `bunx wrangler dev --port 8807` |
+| satori | 8803 | `engines/satori` | `bunx wrangler dev --port 8803` |
+| vercel-og | 8804 | `engines/vercel-og` | `bunx wrangler dev --port 8804` |
+| cf-wasm-og | 8805 | `engines/cf-wasm-og` | `bunx wrangler dev --port 8805` |
+| next-og | 8806 | `engines/next-og` | `bunx wrangler dev --port 8806` |
+
+Each registry row carries its own directory and its exact wrangler argument
+list, so an engine can reuse another engine's directory with different flags
+(`takumi-nocache`). Every workerd engine otherwise starts with identical
+flags: `dev --port <port>`.
 
 Chromium assumption: `engines/chromium/package.json` has `scripts.start` and the
 runner invokes it as `bun run start`. The runner always sets `PORT` in the
@@ -46,9 +52,14 @@ Engines run under `setsid` in their own process group. The runner stops them by
 PID with SIGTERM, then SIGKILL after a grace period, and kills tracked groups
 synchronously on Ctrl-C. It never matches process names.
 
-A start is only successful after `/info` answers with the expected `engine`
-field; a different id (for example a stale server on the port) fails fast.
-Before spawning, the runner waits for the port to stop answering `/info`.
+Readiness is a TCP connect to the engine port, polled every
+`--listen-poll-ms` (default 10). It is never an HTTP request, so the first
+request a cold worker sees is `/render`. Before spawning, the runner waits for
+the port to stop accepting TCP connections (also `--listen-poll-ms`).
+
+`/info` is read only after readiness in `warm`, and only after the first
+`/render` in `cold`, to check the expected `engine` field and record the
+version. A different id (for example a stale server on the port) fails fast.
 
 ## Output
 
@@ -56,11 +67,20 @@ Before spawning, the runner waits for the port to stop answering `/info`.
 
 - `samples.jsonl`: one JSON object per request (including failed requests).
 - `png/<engine>/<card>.png`: the snapshot render with `--snapshot-n`, identical input on every engine so fidelity compares like with like.
-- `run.json`: run config plus the `n` used for each saved PNG.
+- `run.json`: run config, the `n` used for each saved PNG, environment metadata, and each engine's `/info`.
 - `logs/<engine>.log`: engine stdout and stderr.
 
 `cold` writes `cold.json` plus `logs/<engine>-<card>-repeat<N>.log` per attempt.
-`size` writes `size.json`. `summarize` adds `summary.json` and `summary.md`.
+Repeats are interleaved across engines (repeat-major: for each repeat, every
+engine runs), so an engine does not run first or last across the whole run.
+`size` writes `size.json`. `summarize` adds `summary.json` and `summary.md`, and
+reads `fidelity/<engine>/fidelity.json` when present.
+
+`run.json`, `cold.json` and `size.json` record host facts without the hostname
+or user name: CPU model, CPU count, total memory, OS release, platform, Bun
+version, the Node version Bun reports, and the version from
+`bunx wrangler --version` (or the probe error). `size` never starts an engine,
+so its per-engine `/info` is recorded as `null`.
 
 ## Statistics
 
@@ -68,11 +88,29 @@ Percentiles are nearest-rank: for `n` ascending values,
 `rank = ceil(percentile / 100 * n)`, clamped to `1..n`, 1-based. p50 of 50
 values is rank 25; p95 of 50 values is rank 48. Latency statistics use
 successful samples only; error samples are counted and their messages listed,
-never averaged in. `card = all` rows pool the raw samples, so they are not an
-average of per-card averages.
+never averaged in.
 
-Wall time is client `performance.now()` around `fetch`, including the body
-read. `renderMs`, `setupMs` and `encodeMs` come from `x-og-timing`.
+The warm headline is client wall time per card: from sending the request to
+reading the last PNG body byte, with `n`, p50, p95, min, max and errors.
+`renderMs` and `setupMs` from `x-og-timing` are diagnostic and reported in a
+secondary table. There is deliberately no pooled `card = all` row: one slow
+card would dominate it and misread as an engine-wide number. When Chromium is
+in the run, each engine also gets the geometric mean across cards of
+(`engine` wall p50 / Chromium wall p50). PNG output bytes are reported per card
+as the p50 of `pngBytes`.
+
+Cold start leads with `firstRenderWallMs` (end to end, request sent to last PNG
+byte read). `spawnToListenMs` is diagnostic, and `setupMs` comes from the first
+render's header. Local `wrangler dev` is not a Cloudflare edge cold start.
+
+Bundle size leads with raw bytes: Cloudflare limits an uncompressed worker to
+64 MiB and has no compressed limit. gzip -9 bytes are secondary.
+
+## workerd timing quantization
+
+workerd quantizes `performance.now()` to 1 ms, so `setupMs` and `renderMs` from
+workerd engines are integer milliseconds. Chromium's values have a finer clock.
+The headline wall time is measured by the runner in Bun, so it is not affected.
 
 ## Testing without real engines
 
@@ -85,7 +123,7 @@ bun run bench.ts warm \
   --engines stub-a,stub-b \
   --engine-command-override 'stub-a=bun run runner/bench/stub-engine.ts --name stub-a --port {port}' \
   --engine-port-override stub-a=8901 \
-  --engine-command-override 'stub-b=bun run runner/bench/stub-engine.ts --name stub-b --port {port} --encode-ms-mode number' \
+  --engine-command-override 'stub-b=bun run runner/bench/stub-engine.ts --name stub-b --port {port} --timing-shape legacy' \
   --engine-port-override stub-b=8902 \
   --cards text,gradient --warmup 2 --runs 5 --out /tmp/og-bench-stub
 
@@ -100,12 +138,11 @@ bun run bench.ts cold \
 bun run bench.ts summarize /tmp/og-bench-stub
 ```
 
+`--timing-shape legacy` emits `{setupMs, renderMs, encodeMs}`; the runner
+records those samples as errors with the unexpected key named, which is how the
+timing contract stays exact. `--info-requires-render true` makes `/info` answer
+503 until the first `/render`, so a successful cold run proves readiness never
+touched `/info`.
+
 Synthetic engine commands with `{dir}` run in the repository root; use
 repository-relative paths such as `runner/bench/stub-engine.ts`.
-
-## Notes
-
-- `--runs N` measures exactly N rounds. Engine order rotates each round.
-- Every request gets a fresh `n`; the counter spans warmup and measured rounds.
-- `size` skips non-workerd engines and engines without `wrangler.toml` instead
-  of inventing a number.

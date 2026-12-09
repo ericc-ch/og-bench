@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import { collectEnvironment } from "./environment.ts";
 import type { ResolvedEngine } from "./engines.ts";
 import { errorMessage, runCommand } from "./process.ts";
 import type { SizeEngine, SizeFile, SizeReport } from "./types.ts";
@@ -18,6 +19,7 @@ export interface SizeOptions {
 
 export async function runSize(options: SizeOptions): Promise<void> {
   mkdirSync(options.outDir, { recursive: true });
+  const environment = await collectEnvironment(options.engines);
   const results: SizeEngine[] = [];
 
   for (const engine of options.engines) {
@@ -28,6 +30,7 @@ export async function runSize(options: SizeOptions): Promise<void> {
   const report: SizeReport = {
     command: "size",
     generatedAt: new Date().toISOString(),
+    environment,
     engines: results,
   };
   const reportPath = path.join(options.outDir, "size.json");
@@ -100,6 +103,7 @@ async function measureEngine(engine: ResolvedEngine, timeoutMs: number): Promise
       engine: engine.id,
       status: "ok",
       reason: null,
+      info: null,
       files,
       totalRawBytes,
       totalGzipBytes,
@@ -114,6 +118,7 @@ function skipped(engine: ResolvedEngine, reason: string): SizeEngine {
     engine: engine.id,
     status: "skipped",
     reason,
+    info: null,
     files: [],
     totalRawBytes: 0,
     totalGzipBytes: 0,
@@ -125,6 +130,7 @@ function errored(engine: ResolvedEngine, reason: string): SizeEngine {
     engine: engine.id,
     status: "error",
     reason,
+    info: null,
     files: [],
     totalRawBytes: 0,
     totalGzipBytes: 0,

@@ -73,7 +73,9 @@ export function serializeElement(element: Element): string {
 }
 
 // The page every HTML engine renders. Body margin is zero and the root
-// element is the card itself, exactly like Satori's canvas.
+// element is the card itself, exactly like Satori's canvas. The universal
+// border-box rule matches the explicit boxSizing every card box carries, since
+// CSS defaults to content-box while Satori and Takumi default to border-box.
 export function toHtmlDocument(card: Element): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style></head><body>${serializeElement(card)}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}*,*::before,*::after{box-sizing:border-box}</style></head><body>${serializeElement(card)}</body></html>`;
 }

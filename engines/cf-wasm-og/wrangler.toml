@@ -1,6 +1,7 @@
 name = "og-bench-cf-wasm-og"
 main = "src/worker.ts"
 compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
 
 [dev]
 port = 8805
@@ -8,4 +9,4 @@ port = 8805
 [[rules]]
 type = "Data"
 globs = ["**/*.ttf", "**/*.png"]
-fallthrough = true
+fallthrough = false

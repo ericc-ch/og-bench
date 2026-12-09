@@ -5,6 +5,7 @@
 import type { RenderTiming } from "./types.ts";
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const TIMING_KEYS = ["setupMs", "renderMs"] as const;
 
 export interface RenderResult {
   readonly status: number;
@@ -23,6 +24,8 @@ export async function requestRender(
   timeoutMs: number,
 ): Promise<RenderResult> {
   const url = `${baseUrl}/render?card=${encodeURIComponent(card)}&n=${encodeURIComponent(String(n))}`;
+  // The headline metric: from the request send to the last PNG body byte read.
+  // `arrayBuffer()` consumes the whole body, so wallMs includes it.
   const startedAt = performance.now();
   let response: Response;
   try {
@@ -116,35 +119,30 @@ function parseTimingHeader(raw: string | null, errors: string[]): RenderTiming |
   }
 
   const record = parsed as Record<string, unknown>;
-  const setupMs = readFiniteNumber(record.setupMs, "setupMs", errors);
-  const renderMs = readFiniteNumber(record.renderMs, "renderMs", errors);
-  const encodeMs = readNullableNumber(record.encodeMs, "encodeMs", errors);
-
-  if (setupMs === null || renderMs === null || encodeMs === undefined) {
+  const keys = Object.keys(record).sort();
+  const extra = keys.filter((key) => !(TIMING_KEYS as readonly string[]).includes(key));
+  const missing = TIMING_KEYS.filter((key) => !keys.includes(key));
+  if (extra.length > 0 || missing.length > 0) {
+    errors.push(
+      `"x-og-timing" keys are [${keys.join(", ")}], expected exactly ` +
+        `[${[...TIMING_KEYS].join(", ")}]${extra.length > 0 ? `; unexpected ${extra.join(", ")}` : ""}` +
+        `${missing.length > 0 ? `; missing ${missing.join(", ")}` : ""}`,
+    );
     return null;
   }
-  return { setupMs, renderMs, encodeMs };
+
+  const setupMs = readFiniteNumber(record.setupMs, "setupMs", errors);
+  const renderMs = readFiniteNumber(record.renderMs, "renderMs", errors);
+  if (setupMs === null || renderMs === null) {
+    return null;
+  }
+  return { setupMs, renderMs };
 }
 
 function readFiniteNumber(value: unknown, field: string, errors: string[]): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     errors.push(`"x-og-timing".${field} is not a non-negative number`);
     return null;
-  }
-  return value;
-}
-
-function readNullableNumber(
-  value: unknown,
-  field: string,
-  errors: string[],
-): number | null | undefined {
-  if (value === null) {
-    return null;
-  }
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    errors.push(`"x-og-timing".${field} is neither null nor a non-negative number`);
-    return undefined;
   }
   return value;
 }

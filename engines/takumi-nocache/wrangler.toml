@@ -1,0 +1,12 @@
+name = "og-bench-takumi-nocache"
+main = "src/worker.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[dev]
+port = 8807
+
+[[rules]]
+type = "Data"
+globs = ["**/*.ttf", "**/*.png"]
+fallthrough = false

@@ -2,12 +2,14 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { ssim } from "ssim.js";
 
 // Fixed comparison parameters: the report must mean the same thing every run,
 // so they are not flags.
 const THRESHOLD = 0.1;
-const INCLUDE_ANTI_ALIASING = false;
+const INCLUDE_ANTI_ALIASING = true;
 const PNG_EXTENSION = ".png";
+const SSIM_DESCRIPTION = "ssim.js 5.0.1 defaults (gaussian window 11, wang downsample, matlab luma)";
 
 const EXIT_MATCH = 0;
 const EXIT_MISMATCH = 1;
@@ -29,6 +31,7 @@ interface Size {
 interface ComparedCard {
   readonly mismatchedPixels: number;
   readonly mismatchRatio: number;
+  readonly ssim: number;
   readonly width: number;
   readonly height: number;
 }
@@ -56,8 +59,11 @@ Flags:
   --candidate DIR  Directory of candidate PNGs.
   --out DIR        Directory for diff images and fidelity.json.
 
-Comparison is fixed: pixelmatch threshold ${THRESHOLD}, anti-aliasing not
-ignored. PNGs of different sizes are reported as errors, never resized.
+Comparison is fixed so reports stay comparable:
+  pixelmatch threshold ${THRESHOLD}, anti-aliased pixels COUNT as mismatches
+  (includeAA: true). SSIM is the mean SSIM over the RGBA frames using
+  ${SSIM_DESCRIPTION}.
+PNGs of different sizes are reported as errors, never resized.
 Exit status: ${EXIT_MATCH} every card matches, ${EXIT_MISMATCH} a card differs
 or failed, ${EXIT_USAGE} invalid arguments.`;
 
@@ -124,6 +130,14 @@ function sizeOf(png: PNG): Size {
   return { width: png.width, height: png.height };
 }
 
+function meanSsim(reference: PNG, candidate: PNG): number {
+  const result = ssim(
+    { data: new Uint8ClampedArray(reference.data), width: reference.width, height: reference.height },
+    { data: new Uint8ClampedArray(candidate.data), width: candidate.width, height: candidate.height },
+  );
+  return result.mssim;
+}
+
 async function compareCard(card: string, referencePath: string, candidatePath: string, out: string): Promise<CardReport> {
   const reference = await decode(referencePath);
   const candidate = await decode(candidatePath);
@@ -143,9 +157,19 @@ async function compareCard(card: string, referencePath: string, candidatePath: s
   });
   await writeFile(join(out, `${card}.diff.png`), PNG.sync.write(diff));
 
+  const ssimValue = meanSsim(reference, candidate);
+  if (!Number.isFinite(ssimValue)) {
+    return {
+      error: `ssim.js returned a non-finite mssim (${String(ssimValue)})`,
+      referenceSize: sizeOf(reference),
+      candidateSize: sizeOf(candidate),
+    };
+  }
+
   return {
     mismatchedPixels,
     mismatchRatio: mismatchedPixels / (reference.width * reference.height),
+    ssim: ssimValue,
     width: reference.width,
     height: reference.height,
   };
@@ -162,7 +186,7 @@ function description(result: CardResult): string {
     const candidate = report.candidateSize === null ? "absent" : `${report.candidateSize.width}x${report.candidateSize.height}`;
     return `${card}: error: ${report.error} (reference ${reference}, candidate ${candidate})`;
   }
-  return `${card}: ${report.mismatchedPixels} mismatched pixels (${(report.mismatchRatio * 100).toFixed(4)}% of ${report.width * report.height})`;
+  return `${card}: ${report.mismatchedPixels} mismatched pixels (${(report.mismatchRatio * 100).toFixed(4)}% of ${report.width * report.height}), ssim ${report.ssim.toFixed(4)}`;
 }
 
 async function compare(referenceDir: string, candidateDir: string, out: string): Promise<number> {

@@ -2,42 +2,18 @@
 
 import { buildCard, CARD_HEIGHT, CARD_WIDTH, isCardName } from "../../../cards/index.ts";
 import avatarPng from "../../../assets/avatar.png";
-import geist from "../../../assets/Geist-Regular.ttf";
+import geistRegularTtf from "../../../assets/Geist-Regular.ttf";
+import geistBoldTtf from "../../../assets/Geist-Bold.ttf";
 import { ImageResponse } from "../node_modules/next/dist/compiled/@vercel/og/index.edge.patched.js";
 
 const ENGINE = "next-og";
 const ENGINE_VERSION = "16.5.1";
 
-const FONTS = [{ name: "Geist", data: geist, weight: 400 as const, style: "normal" as const }];
-
-// A one-time first-request render. The compiled edge build starts its wasm
-// initialization at module scope; this render awaits that work and registers
-// the benchmark font, so the cost is reported as setup instead of leaking into
-// renderMs.
-const SETUP_ELEMENT = {
-  type: "div",
-  props: {
-    style: {
-      display: "flex",
-      width: 16,
-      height: 16,
-      fontFamily: "Geist",
-      fontSize: 12,
-      background: "#000",
-      color: "#fff",
-    },
-    children: "W",
-  },
-} as const;
-
-let avatarDataUrl: string | null = null;
-
-function getAvatarDataUrl(): string {
-  if (avatarDataUrl === null) {
-    avatarDataUrl = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
-  }
-  return avatarDataUrl;
-}
+const FONTS = [
+  { name: "Geist", data: geistRegularTtf, weight: 400 as const, style: "normal" as const },
+  { name: "Geist", data: geistBoldTtf, weight: 700 as const, style: "normal" as const },
+];
+const AVATAR_DATA_URL = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -54,25 +30,6 @@ async function renderPng(element: unknown, width: number, height: number): Promi
     { width, height, fonts: FONTS },
   );
   return image.arrayBuffer();
-}
-
-interface Setup {
-  readonly promise: Promise<void>;
-  /** True when this call created the setup promise, so this request did the work. */
-  readonly startedHere: boolean;
-}
-
-let setup: Setup | null = null;
-
-function getOrStartSetup(): Setup {
-  if (setup === null) {
-    const promise = (async () => {
-      await renderPng(SETUP_ELEMENT, 16, 16);
-    })();
-    setup = { promise, startedHere: true };
-    return setup;
-  }
-  return { promise: setup.promise, startedHere: false };
 }
 
 function badRequest(reason: string): Response {
@@ -122,14 +79,8 @@ export default {
       return badRequest("missing or non-integer n");
     }
 
-    const setupStart = performance.now();
-    const currentSetup = getOrStartSetup();
-    await currentSetup.promise;
-    const setupMs = currentSetup.startedHere ? performance.now() - setupStart : 0;
-
-    const element = buildCard(cardName, { n, avatarDataUrl: getAvatarDataUrl() });
-
     const renderStart = performance.now();
+    const element = buildCard(cardName, { n, avatarDataUrl: AVATAR_DATA_URL });
     const png = await renderPng(element, CARD_WIDTH, CARD_HEIGHT);
     const renderMs = performance.now() - renderStart;
 
@@ -137,8 +88,8 @@ export default {
       headers: {
         "content-type": "image/png",
         "cache-control": "no-store",
-        "x-og-timing": JSON.stringify({ setupMs, renderMs, encodeMs: null }),
-        "x-og-cold": String(currentSetup.startedHere),
+        "x-og-timing": JSON.stringify({ setupMs: 0, renderMs }),
+        "x-og-cold": "false",
       },
     });
   },

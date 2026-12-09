@@ -9,4 +9,4 @@ port = 8804
 [[rules]]
 type = "Data"
 globs = ["**/*.ttf", "**/*.png"]
-fallthrough = true
+fallthrough = false

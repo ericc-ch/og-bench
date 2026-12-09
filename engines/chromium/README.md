@@ -13,8 +13,9 @@ node --experimental-strip-types server.ts
 ```
 
 Listens on `http://127.0.0.1:8800`. One browser starts with the process; each
-render gets a new page in a 1200x630, deviceScaleFactor 1 context. The Geist
-`@font-face` is injected per page as a data URL, so the cards stay untouched.
+render gets a new page in a 1200x630, deviceScaleFactor 1 context, and the page
+is closed before the request is answered. The Geist `@font-face` rules for 400
+and 700 are injected per page as data URLs, so the cards stay untouched.
 
 ## Browser selection
 

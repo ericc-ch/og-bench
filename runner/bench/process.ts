@@ -1,10 +1,17 @@
-// Engine process lifecycle: spawn in its own process group, wait for /info,
-// stop the whole group by PID (never `pkill -f`), and expose a synchronous
-// kill path for SIGINT so a benchmark never leaves an engine behind.
+// Engine process lifecycle: spawn in its own process group, wait for the port
+// to accept a TCP connection, stop the whole group by PID (never `pkill -f`),
+// and expose a synchronous kill path for SIGINT so a benchmark never leaves an
+// engine behind.
+//
+// Readiness is deliberately a TCP connect, not an HTTP request: the first
+// request a cold worker sees must be /render. /info is read afterwards, by
+// `verifyEngineInfo`, so the engine identity is still checked without warming
+// the worker early.
 
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
-import type { ResolvedEngine } from "./engines.ts";
+import { engineInfoMatches, type ResolvedEngine } from "./engines.ts";
 import type { EngineInfo } from "./types.ts";
 
 const ACTIVE_PIDS = new Set<number>();
@@ -14,16 +21,14 @@ class EngineIdentityMismatchError extends Error {}
 const STOP_GRACE_MS = 5000;
 const KILL_WAIT_MS = 2000;
 const INFO_ATTEMPT_TIMEOUT_MS = 1000;
-const READY_POLL_INTERVAL_MS = 100;
-const PORT_POLL_INTERVAL_MS = 100;
+const TCP_CONNECT_TIMEOUT_MS = 500;
 
 export interface RunningEngine {
   readonly engine: ResolvedEngine;
   readonly pid: number;
   readonly baseUrl: string;
-  readonly info: EngineInfo;
-  /** Measured from just before spawn to the complete /info body. */
-  readonly readyMs: number;
+  /** Measured from just before spawn to the first successful TCP connect. */
+  readonly listenMs: number;
   readonly logPath: string;
   stop(): Promise<void>;
 }
@@ -31,7 +36,8 @@ export interface RunningEngine {
 export interface StartEngineOptions {
   readonly logDir: string;
   readonly logFileName: string;
-  readonly readyTimeoutMs: number;
+  readonly listenTimeoutMs: number;
+  readonly listenPollMs: number;
   readonly portFreeTimeoutMs: number;
 }
 
@@ -54,7 +60,7 @@ async function startEngineInner(
   );
 
   const baseUrl = `http://127.0.0.1:${engine.port}`;
-  await waitForPortFree(engine, baseUrl, options.portFreeTimeoutMs);
+  await waitForPortFree(engine, options.portFreeTimeoutMs, options.listenPollMs);
 
   const logFd = openSync(logPath, "a");
   const startedAt = performance.now();
@@ -77,20 +83,18 @@ async function startEngineInner(
   closeSync(logFd);
   ACTIVE_PIDS.add(proc.pid);
 
-  const runningBase = {
-    engine,
-    pid: proc.pid,
-    baseUrl,
-    logPath,
-  };
-
   try {
-    const info = await waitForInfo(engine, baseUrl, proc, logPath, options.readyTimeoutMs);
-    const readyMs = performance.now() - startedAt;
+    await waitForTcpListen(engine, proc, logPath, {
+      timeoutMs: options.listenTimeoutMs,
+      pollMs: options.listenPollMs,
+    });
+    const listenMs = performance.now() - startedAt;
     return {
-      ...runningBase,
-      info,
-      readyMs,
+      engine,
+      pid: proc.pid,
+      baseUrl,
+      listenMs,
+      logPath,
       stop: async (): Promise<void> => {
         await stopProcess(proc, logPath);
       },
@@ -112,27 +116,57 @@ function engineEnvironment(engine: ResolvedEngine): Record<string, string> {
   return env;
 }
 
-async function waitForInfo(
+interface ListenWaitOptions {
+  readonly timeoutMs: number;
+  readonly pollMs: number;
+}
+
+async function waitForTcpListen(
   engine: ResolvedEngine,
-  baseUrl: string,
   proc: Bun.Subprocess<"ignore", number, number>,
   logPath: string,
-  readyTimeoutMs: number,
-): Promise<EngineInfo> {
-  const deadline = performance.now() + readyTimeoutMs;
-  let lastError = "no /info attempt completed";
+  options: ListenWaitOptions,
+): Promise<void> {
+  const deadline = performance.now() + options.timeoutMs;
 
   while (true) {
     if (proc.exitCode !== null) {
       throw new Error(
-        `engine "${engine.id}" exited with code ${proc.exitCode} before /info answered; log ${logPath}:\n${tailOf(logPath)}`,
+        `engine "${engine.id}" exited with code ${proc.exitCode} before listening on port ${engine.port}; log ${logPath}:\n${tailOf(logPath)}`,
       );
     }
 
+    if (await tryTcpConnect("127.0.0.1", engine.port)) {
+      return;
+    }
+
+    if (performance.now() >= deadline) {
+      throw new Error(
+        `engine "${engine.id}" did not accept a TCP connection on port ${engine.port} within ${options.timeoutMs} ms; log ${logPath}:\n${tailOf(logPath)}`,
+      );
+    }
+
+    await delay(options.pollMs);
+  }
+}
+
+/**
+ * Reads /info and checks the engine identity. Call it after the first /render
+ * in a cold measurement; `startEngine` never calls /info itself.
+ */
+export async function verifyEngineInfo(
+  engine: ResolvedEngine,
+  baseUrl: string,
+  options: ListenWaitOptions,
+): Promise<EngineInfo> {
+  const deadline = performance.now() + options.timeoutMs;
+  let lastError = "no /info attempt completed";
+
+  while (true) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
       throw new Error(
-        `engine "${engine.id}" did not answer ${baseUrl}/info within ${readyTimeoutMs} ms (${lastError}); log ${logPath}:\n${tailOf(logPath)}`,
+        `engine "${engine.id}" did not answer ${baseUrl}/info within ${options.timeoutMs} ms (${lastError})`,
       );
     }
 
@@ -141,7 +175,7 @@ async function waitForInfo(
         baseUrl,
         Math.min(INFO_ATTEMPT_TIMEOUT_MS, Math.max(1, remaining)),
       );
-      if (info.engine !== engine.expectedInfoEngine) {
+      if (!engineInfoMatches(engine, info)) {
         throw new EngineIdentityMismatchError(
           `engine "${engine.id}" answered /info as "${info.engine}"; expected "${engine.expectedInfoEngine}" (stale server on port ${engine.port}?)`,
         );
@@ -154,7 +188,7 @@ async function waitForInfo(
       lastError = errorMessage(error);
     }
 
-    await delay(READY_POLL_INTERVAL_MS);
+    await delay(options.pollMs);
   }
 }
 
@@ -181,32 +215,39 @@ export async function fetchInfo(baseUrl: string, timeoutMs: number): Promise<Eng
 
 async function waitForPortFree(
   engine: ResolvedEngine,
-  baseUrl: string,
   timeoutMs: number,
+  pollMs: number,
 ): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   while (true) {
-    const occupied = await respondsToInfo(baseUrl);
-    if (!occupied) {
+    if (!(await tryTcpConnect("127.0.0.1", engine.port))) {
       return;
     }
     if (performance.now() >= deadline) {
       throw new Error(
-        `port ${engine.port} for engine "${engine.id}" still answers /info after ${timeoutMs} ms; a previous server is still running`,
+        `port ${engine.port} for engine "${engine.id}" still accepts TCP connections after ${timeoutMs} ms; a previous server is still running`,
       );
     }
-    await delay(PORT_POLL_INTERVAL_MS);
+    await delay(pollMs);
   }
 }
 
-async function respondsToInfo(baseUrl: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${baseUrl}/info`, { signal: AbortSignal.timeout(300) });
-    await response.body?.cancel();
-    return true;
-  } catch {
-    return false;
-  }
+function tryTcpConnect(host: string, port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const socket = net.connect({ host, port });
+    let settled = false;
+    const finish = (connected: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      socket.destroy();
+      resolve(connected);
+    };
+    socket.setTimeout(TCP_CONNECT_TIMEOUT_MS, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
 }
 
 async function stopProcess(

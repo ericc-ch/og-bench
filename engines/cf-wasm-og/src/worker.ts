@@ -1,46 +1,19 @@
 /// <reference lib="dom" />
 
-import { cache, render, type Font } from "@cf-wasm/og/workerd";
+import { render, type Font } from "@cf-wasm/og/workerd";
 import { buildCard, CARD_HEIGHT, CARD_WIDTH, isCardName } from "../../../cards/index.ts";
 import avatarPng from "../../../assets/avatar.png";
-import geist from "../../../assets/Geist-Regular.ttf";
+import geistRegularTtf from "../../../assets/Geist-Regular.ttf";
+import geistBoldTtf from "../../../assets/Geist-Bold.ttf";
 
 const ENGINE = "cf-wasm-og";
 const ENGINE_VERSION = "0.5.0";
 
-const FONT: Font = { name: "Geist", data: geist, weight: 400, style: "normal" };
-
-// A one-time first-request render. @cf-wasm/og starts its wasm initialization
-// at module scope; this render awaits that work and registers the benchmark
-// font, so the cost is reported as setup instead of leaking into renderMs.
-const SETUP_ELEMENT = {
-  type: "div",
-  props: {
-    style: {
-      display: "flex",
-      width: 16,
-      height: 16,
-      fontFamily: "Geist",
-      fontSize: 12,
-      background: "#000",
-      color: "#fff",
-    },
-    children: "W",
-  },
-} as const;
-
-interface ExecutionContext {
-  waitUntil(promise: Promise<unknown>): void;
-}
-
-let avatarDataUrl: string | null = null;
-
-function getAvatarDataUrl(): string {
-  if (avatarDataUrl === null) {
-    avatarDataUrl = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
-  }
-  return avatarDataUrl;
-}
+const FONTS: Font[] = [
+  { name: "Geist", data: geistRegularTtf, weight: 400, style: "normal" },
+  { name: "Geist", data: geistBoldTtf, weight: 700, style: "normal" },
+];
+const AVATAR_DATA_URL = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -59,28 +32,9 @@ async function renderPng(
   const { image } = await render(element as unknown as Parameters<typeof render>[0], {
     width,
     height,
-    fonts: [FONT],
+    fonts: FONTS,
   }).asPng();
   return image;
-}
-
-interface Setup {
-  readonly promise: Promise<void>;
-  /** True when this call created the setup promise, so this request did the work. */
-  readonly startedHere: boolean;
-}
-
-let setup: Setup | null = null;
-
-function getOrStartSetup(): Setup {
-  if (setup === null) {
-    const promise = (async () => {
-      await renderPng(SETUP_ELEMENT, 16, 16);
-    })();
-    setup = { promise, startedHere: true };
-    return setup;
-  }
-  return { promise: setup.promise, startedHere: false };
 }
 
 function badRequest(reason: string): Response {
@@ -99,8 +53,7 @@ function parseN(raw: string | null): number | null {
 }
 
 export default {
-  async fetch(request: Request, _env: unknown, ctx: ExecutionContext): Promise<Response> {
-    cache.setExecutionContext(ctx);
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/info") {
@@ -131,14 +84,8 @@ export default {
       return badRequest("missing or non-integer n");
     }
 
-    const setupStart = performance.now();
-    const currentSetup = getOrStartSetup();
-    await currentSetup.promise;
-    const setupMs = currentSetup.startedHere ? performance.now() - setupStart : 0;
-
-    const element = buildCard(cardName, { n, avatarDataUrl: getAvatarDataUrl() });
-
     const renderStart = performance.now();
+    const element = buildCard(cardName, { n, avatarDataUrl: AVATAR_DATA_URL });
     const png = await renderPng(element, CARD_WIDTH, CARD_HEIGHT);
     const renderMs = performance.now() - renderStart;
 
@@ -146,8 +93,8 @@ export default {
       headers: {
         "content-type": "image/png",
         "cache-control": "no-store",
-        "x-og-timing": JSON.stringify({ setupMs, renderMs, encodeMs: null }),
-        "x-og-cold": String(currentSetup.startedHere),
+        "x-og-timing": JSON.stringify({ setupMs: 0, renderMs }),
+        "x-og-cold": "false",
       },
     });
   },

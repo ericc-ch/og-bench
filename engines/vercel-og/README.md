@@ -17,4 +17,6 @@ The edge build resolves its fallback font with
 assumes a bundler that rewrites the asset URL, so under Wrangler it fails on a
 `file:` URL before the first render. `scripts/patch.mjs` runs as `postinstall`
 and writes `dist/index.edge.patched.js`, which imports the benchmark font as a
-Wrangler `Data` module instead. `src/worker.ts` imports the patched file.
+Wrangler `Data` module instead. The import is a computed relative path to the
+same `assets/Geist-Regular.ttf` that `src/worker.ts` imports, so Wrangler emits
+the font once. `src/worker.ts` imports the patched file.

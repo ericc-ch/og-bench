@@ -2,11 +2,12 @@
 // `fetch(new URL("./Geist-Regular.ttf", import.meta.url))` at module scope.
 // That assumes a bundler that rewrites the asset URL (Next.js/Vercel). Under
 // Wrangler `import.meta.url` is a `file:` URL, so the fetch rejects before the
-// first render. Replace it with a Wrangler `Data` import of the benchmark font
-// so the module evaluates in workerd. The original file is left untouched;
-// `index.edge.patched.js` is what src/worker.ts imports.
+// first render. Replace it with a Wrangler `Data` import that points at the
+// same assets/Geist-Regular.ttf the worker imports, so Wrangler emits the font
+// once. The original file is left untouched; `index.edge.patched.js` is what
+// src/worker.ts imports.
 
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,9 @@ const sourcePath = path.join(distDir, "index.edge.js");
 const patchedPath = path.join(distDir, "index.edge.patched.js");
 const declarationPath = path.join(distDir, "index.edge.patched.d.ts");
 const fontSource = path.join(engineDir, "..", "..", "assets", "Geist-Regular.ttf");
-const fontName = "og-bench-Geist-Regular.ttf";
+
+const fontRelative = path.relative(distDir, fontSource).split(path.sep).join("/");
+const fontSpecifier = fontRelative.startsWith(".") ? fontRelative : `./${fontRelative}`;
 
 const fallbackFontPattern =
   /var fallbackFont = fetch\(\s*new URL\("\.\/Geist-Regular\.ttf", import\.meta\.url\)\s*\)\.then\(\(res\) => res\.arrayBuffer\(\)\);/;
@@ -32,11 +35,10 @@ if (matches.length !== 1) {
 
 const patched = source.replace(
   fallbackFontPattern,
-  `import __ogBenchFallbackFont from "./${fontName}";\nvar fallbackFont = Promise.resolve(__ogBenchFallbackFont);`,
+  `import __ogBenchFallbackFont from ${JSON.stringify(fontSpecifier)};\nvar fallbackFont = Promise.resolve(__ogBenchFallbackFont);`,
 );
 
 writeFileSync(patchedPath, patched);
 writeFileSync(declarationPath, 'export * from "./index.edge.js";\n');
-copyFileSync(fontSource, path.join(distDir, fontName));
 
 console.log(`patched ${path.relative(engineDir, patchedPath)}`);

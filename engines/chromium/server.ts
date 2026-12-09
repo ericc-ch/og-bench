@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
-import { chromium, type Browser, type BrowserContext } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { toHtmlDocument } from "../../cards/html.ts";
 import { buildCard, CARD_HEIGHT, CARD_WIDTH, isCardName, type CardName } from "../../cards/index.ts";
 
@@ -9,7 +9,8 @@ const PORT = 8800;
 const HOST = "127.0.0.1";
 
 const AVATAR_URL = new URL("../../assets/avatar.png", import.meta.url);
-const FONT_URL = new URL("../../assets/Geist-Regular.ttf", import.meta.url);
+const FONT_REGULAR_URL = new URL("../../assets/Geist-Regular.ttf", import.meta.url);
+const FONT_BOLD_URL = new URL("../../assets/Geist-Bold.ttf", import.meta.url);
 
 const playwrightRequire = createRequire(import.meta.url);
 const PLAYWRIGHT_VERSION = (playwrightRequire("playwright/package.json") as { version: string }).version;
@@ -34,14 +35,18 @@ interface Engine {
   readonly setupMs: number;
 }
 
-function fontFaceCss(font: Buffer): string {
-  return `@font-face{font-family:"Geist";src:url(data:font/ttf;base64,${font.toString("base64")}) format("truetype");font-weight:400;font-style:normal}`;
+function fontFaceCss(regular: Buffer, bold: Buffer): string {
+  return (
+    `@font-face{font-family:"Geist";src:url(data:font/ttf;base64,${regular.toString("base64")}) format("truetype");font-weight:400;font-style:normal}` +
+    `@font-face{font-family:"Geist";src:url(data:font/ttf;base64,${bold.toString("base64")}) format("truetype");font-weight:700;font-style:normal}`
+  );
 }
 
 async function startEngine(): Promise<Engine> {
   const started = performance.now();
   const avatar = await readFile(AVATAR_URL);
-  const font = await readFile(FONT_URL);
+  const regular = await readFile(FONT_REGULAR_URL);
+  const bold = await readFile(FONT_BOLD_URL);
   const browser = await chromium.launch({ executablePath: requireExecutablePath() });
   const context = await browser.newContext({
     viewport: { width: CARD_WIDTH, height: CARD_HEIGHT },
@@ -51,7 +56,7 @@ async function startEngine(): Promise<Engine> {
     browser,
     context,
     avatarDataUrl: `data:image/png;base64,${avatar.toString("base64")}`,
-    fontFaceCss: fontFaceCss(font),
+    fontFaceCss: fontFaceCss(regular, bold),
     setupMs: round(performance.now() - started),
   };
 }
@@ -108,25 +113,37 @@ interface Rendered {
   readonly renderMs: number;
 }
 
-async function renderPng(instance: Engine, card: CardName, n: number): Promise<Rendered> {
-  const html = toHtmlDocument(buildCard(card, { n, avatarDataUrl: instance.avatarDataUrl }));
-  const page = await instance.context.newPage();
+async function withPage<T>(context: BrowserContext, run: (page: Page) => Promise<T>): Promise<T> {
+  const page = await context.newPage();
   try {
-    const started = performance.now();
-    await page.setContent(html, { waitUntil: "load" });
-    await page.addStyleTag({ content: instance.fontFaceCss });
-    await page.evaluate(async () => {
-      await document.fonts.load('16px "Geist"');
-      await document.fonts.ready;
-    });
-    const png = await page.screenshot({
-      type: "png",
-      clip: { x: 0, y: 0, width: CARD_WIDTH, height: CARD_HEIGHT },
-    });
-    return { png, renderMs: round(performance.now() - started) };
+    return await run(page);
   } finally {
     await page.close();
   }
+}
+
+async function capturePng(page: Page, html: string, fontFaceCss: string): Promise<Buffer> {
+  await page.setContent(html, { waitUntil: "load" });
+  await page.addStyleTag({ content: fontFaceCss });
+  await page.evaluate(async () => {
+    await document.fonts.load('400 16px "Geist"');
+    await document.fonts.load('700 16px "Geist"');
+    await document.fonts.ready;
+  });
+  return page.screenshot({
+    type: "png",
+    clip: { x: 0, y: 0, width: CARD_WIDTH, height: CARD_HEIGHT },
+  });
+}
+
+// One page per request, from creation to close, is the whole render cost.
+async function renderPng(instance: Engine, card: CardName, n: number): Promise<Rendered> {
+  const started = performance.now();
+  const png = await withPage(instance.context, async (page) => {
+    const html = toHtmlDocument(buildCard(card, { n, avatarDataUrl: instance.avatarDataUrl }));
+    return capturePng(page, html, instance.fontFaceCss);
+  });
+  return { png, renderMs: round(performance.now() - started) };
 }
 
 async function handleRender(url: URL, response: ServerResponse): Promise<void> {
@@ -147,7 +164,6 @@ async function handleRender(url: URL, response: ServerResponse): Promise<void> {
     "x-og-timing": JSON.stringify({
       setupMs: isCold ? instance.setupMs : 0,
       renderMs,
-      encodeMs: null,
     }),
     "x-og-cold": isCold ? "true" : "false",
   });

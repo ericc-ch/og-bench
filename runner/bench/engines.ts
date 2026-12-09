@@ -1,16 +1,18 @@
-// Explicit engine registry. The benchmark runner knows exactly these seven
+// Explicit engine registry. The benchmark runner knows exactly these eight
 // engines and nothing else; everything it needs to start one is listed here.
 //
-// The seven engines and their ports come from README.md "Engines" and the
-// runner contract. Adding an engine means adding a row here, not teaching the
-// runner about a new package.
+// The engines and their ports come from README.md "Engines" and the runner
+// contract. Adding an engine means adding a row here, not teaching the runner
+// about a new package.
 //
 // Chromium is the Node reference implementation. Its start command is not a
 // wrangler dev server, so the runner reads `scripts.start` from
 // engines/chromium/package.json. Assumption documented in `--help`: the script
 // is invoked as `bun run start` with cwd `engines/chromium`, and it listens on
-// port 8800 unless the resolved port is passed through the PORT environment
-// variable (the runner always sets PORT for engine children).
+// the resolved port. The runner always sets PORT for engine children.
+//
+// Workerd engines carry their exact wrangler argument list; every workerd
+// engine runs with the same flags.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -21,6 +23,7 @@ export const ENGINE_IDS = [
   "chromium",
   "tinybrowser",
   "takumi",
+  "takumi-nocache",
   "satori",
   "vercel-og",
   "cf-wasm-og",
@@ -32,7 +35,7 @@ export type EngineId = (typeof ENGINE_IDS)[number];
 export type EngineRuntime = "node" | "workerd";
 
 export type StartSpec =
-  | { readonly kind: "wrangler-dev" }
+  | { readonly kind: "wrangler-dev"; readonly args: readonly string[] }
   | { readonly kind: "package-script"; readonly script: string };
 
 export interface EngineSpec {
@@ -43,6 +46,8 @@ export interface EngineSpec {
   readonly runtime: EngineRuntime;
   readonly start: StartSpec;
 }
+
+const WRANGLER_DEV_ARGS = ["dev", "--port", "{port}"] as const;
 
 export const ENGINES: readonly EngineSpec[] = [
   {
@@ -57,42 +62,49 @@ export const ENGINES: readonly EngineSpec[] = [
     directory: "engines/tinybrowser",
     port: 8801,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
   {
     id: "takumi",
     directory: "engines/takumi",
     port: 8802,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
+  },
+  {
+    id: "takumi-nocache",
+    directory: "engines/takumi-nocache",
+    port: 8807,
+    runtime: "workerd",
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
   {
     id: "satori",
     directory: "engines/satori",
     port: 8803,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
   {
     id: "vercel-og",
     directory: "engines/vercel-og",
     port: 8804,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
   {
     id: "cf-wasm-og",
     directory: "engines/cf-wasm-og",
     port: 8805,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
   {
     id: "next-og",
     directory: "engines/next-og",
     port: 8806,
     runtime: "workerd",
-    start: { kind: "wrangler-dev" },
+    start: { kind: "wrangler-dev", args: WRANGLER_DEV_ARGS },
   },
 ];
 
@@ -111,10 +123,10 @@ export interface ResolvedEngine {
   /** Shell command, run through `sh -c` with `setsid` in a new process group. */
   readonly command: string;
   readonly commandSource: "registry-wrangler" | "registry-package-script" | "override" | "none";
-  /** True when the id is not one of the seven registry engines. */
+  /** True when the id is not one of the registry engines. */
   readonly synthetic: boolean;
   /**
-   * Contract check applied after /info answers. Synthetic engines must report
+   * Contract check applied to the /info answer. Synthetic engines must report
    * the id they were requested under, which catches a stale server on the port.
    */
   readonly expectedInfoEngine: string;
@@ -211,7 +223,7 @@ export function resolveEngines(options: ResolveEnginesOptions): readonly Resolve
       command = substitutePlaceholders(commandOverride, port, directory);
       commandSource = "override";
     } else if (spec.start.kind === "wrangler-dev") {
-      command = `bunx wrangler dev --port ${port}`;
+      command = buildWranglerCommand(spec.start.args, port, directory);
       commandSource = "registry-wrangler";
     } else {
       const packageJsonPath = path.join(directory, "package.json");
@@ -259,12 +271,25 @@ function readScriptsObject(parsed: unknown, packageJsonPath: string): Record<str
   return scripts as Record<string, unknown>;
 }
 
+function buildWranglerCommand(
+  args: readonly string[],
+  port: number,
+  directory: string,
+): string {
+  const quoted = args.map((arg) => shellQuote(substitutePlaceholders(arg, port, directory)));
+  return `bunx wrangler ${quoted.join(" ")}`;
+}
+
 function substitutePlaceholders(command: string, port: number, directory: string): string {
   const substituted = command.replaceAll("{port}", String(port)).replaceAll("{dir}", directory);
   if (substituted.trim().length === 0) {
-    throw new Error("empty --engine-command-override value");
+    throw new Error("empty command");
   }
   return substituted;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 export function engineInfoMatches(engine: ResolvedEngine, info: EngineInfo): boolean {

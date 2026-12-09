@@ -42,14 +42,14 @@ function root(style: Style, ...children: Element[]): Element {
   );
 }
 
-function gradientCard(n: number, withShadow: boolean): Element {
-  const shadow: Style = withShadow ? { boxShadow: "0 20px 60px rgba(0,0,0,.5)" } : {};
+function gradientCard(n: number): Element {
   return root(
     {},
     h(
       "div",
       {
         style: {
+          boxSizing: "border-box",
           margin: 48,
           flex: 1,
           display: "flex",
@@ -58,13 +58,44 @@ function gradientCard(n: number, withShadow: boolean): Element {
           padding: 56,
           borderRadius: 32,
           backgroundImage: "linear-gradient(135deg,#1e3a8a,#7c3aed)",
-          ...shadow,
         },
       },
-      h("h1", { style: { fontSize: 64, lineHeight: 1.1, margin: 0 } }, `Shipping a tiny browser to the edge, iteration ${n}`),
+      h("h1", { style: { fontSize: 64, fontWeight: 700, lineHeight: 1.1, margin: 0 } }, `Shipping a tiny browser to the edge, iteration ${n}`),
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", fontSize: 28, opacity: 0.85 } },
+        h("span", {}, "tinybrowser blog"),
+        h("span", {}, `${n} views`),
+      ),
+    ),
+  );
+}
+
+// Same copy as the gradient card on a light page, so the only visible
+// difference is the shadow. A dark page would swallow a 50% black shadow.
+function shadowCard(n: number): Element {
+  return root(
+    { background: "#f1f5f9", color: "#0b1020" },
+    h(
+      "div",
+      {
+        style: {
+          boxSizing: "border-box",
+          margin: 48,
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          padding: 56,
+          borderRadius: 32,
+          background: "#ffffff",
+          boxShadow: "0 20px 60px rgba(0,0,0,.5)",
+        },
+      },
+      h("h1", { style: { fontSize: 64, fontWeight: 700, lineHeight: 1.1, margin: 0 } }, `Shipping a tiny browser to the edge, iteration ${n}`),
+      h(
+        "div",
+        { style: { display: "flex", justifyContent: "space-between", fontSize: 28, color: "#475569" } },
         h("span", {}, "tinybrowser blog"),
         h("span", {}, `${n} views`),
       ),
@@ -86,8 +117,8 @@ function textCard({ n }: CardInput): Element {
     {},
     h(
       "div",
-      { style: { display: "flex", flexDirection: "column", justifyContent: "space-between", padding: 72, flex: 1 } },
-      h("h1", { style: { fontSize: 68, lineHeight: 1.1, margin: 0 } }, `Release notes for build ${n}: faster layout and smaller bundles`),
+      { style: { boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between", padding: 72, flex: 1 } },
+      h("h1", { style: { fontSize: 68, fontWeight: 700, lineHeight: 1.1, margin: 0 } }, `Release notes for build ${n}: faster layout and smaller bundles`),
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", fontSize: 28, color: "#9aa3b2" } },
@@ -103,17 +134,17 @@ function avatarCard({ n, avatarDataUrl }: CardInput): Element {
     {},
     h(
       "div",
-      { style: { display: "flex", alignItems: "center", gap: 56, padding: 80, flex: 1, background: "#111827" } },
+      { style: { boxSizing: "border-box", display: "flex", alignItems: "center", gap: 56, padding: 80, flex: 1, background: "#111827" } },
       h("img", {
         src: avatarDataUrl,
         width: 240,
         height: 240,
-        style: { width: 240, height: 240, borderRadius: "50%", objectFit: "cover", border: "6px solid #38bdf8" },
+        style: { width: 240, height: 240, borderRadius: "50%", objectFit: "cover", border: "6px solid #38bdf8", boxSizing: "border-box" },
       }),
       h(
         "div",
         { style: { display: "flex", flexDirection: "column", gap: 20, flex: 1 } },
-        h("h1", { style: { fontSize: 60, margin: 0 } }, `@builder${n}`),
+        h("h1", { style: { fontSize: 60, fontWeight: 700, margin: 0 } }, `@builder${n}`),
         h("p", { style: { fontSize: 28, margin: 0, color: "#cbd5e1" } }, `Writes small browsers and big benchmarks. Request ${n}.`),
         h("div", { style: { display: "flex", gap: 48 } }, stat(n * 7, "posts"), stat(n * 31, "followers"), stat(n % 97, "following")),
       ),
@@ -126,7 +157,7 @@ function svgCard({ n }: CardInput): Element {
     {},
     h(
       "div",
-      { style: { position: "relative", display: "flex", flexDirection: "column", gap: 28, padding: 80, flex: 1, border: "1px solid #1f2937" } },
+      { style: { boxSizing: "border-box", position: "relative", display: "flex", flexDirection: "column", padding: 80, flex: 1, border: "1px solid #1f2937" } },
       h(
         "svg",
         { width: CARD_WIDTH, height: CARD_HEIGHT, viewBox: `0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`, style: { position: "absolute", left: 0, top: 0 } },
@@ -137,23 +168,31 @@ function svgCard({ n }: CardInput): Element {
         ),
         h("rect", { width: CARD_WIDTH, height: CARD_HEIGHT, fill: "url(#dots)" }),
       ),
+      // The absolutely positioned svg paints in stacking step 6, above in-flow
+      // text (CSS 2.1 Appendix E). Positioning the foreground with z-index 1
+      // moves it to step 7, so the dots stay behind the text in every engine.
       h(
-        "span",
-        {
-          style: {
-            display: "flex",
-            alignSelf: "flex-start",
-            padding: "8px 20px",
-            borderRadius: 999,
-            background: "#164e63",
-            color: "#67e8f9",
-            fontSize: 24,
+        "div",
+        { style: { position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 28 } },
+        h(
+          "span",
+          {
+            style: {
+              display: "flex",
+              alignSelf: "flex-start",
+              padding: "8px 20px",
+              boxSizing: "border-box",
+              borderRadius: 999,
+              background: "#164e63",
+              color: "#67e8f9",
+              fontSize: 24,
+            },
           },
-        },
-        `v0.${n}.0`,
+          `v0.${n}.0`,
+        ),
+        h("h1", { style: { fontSize: 60, fontWeight: 700, margin: 0 } }, `Changelog ${n}`),
+        h("p", { style: { fontSize: 30, margin: 0, color: "#94a3b8", lineHeight: 1.4 } }, `${WORDS.slice(0, 30).join(" ")} ${n}.`),
       ),
-      h("h1", { style: { fontSize: 60, margin: 0 } }, `Changelog ${n}`),
-      h("p", { style: { fontSize: 30, margin: 0, color: "#94a3b8", lineHeight: 1.4 } }, `${WORDS.slice(0, 30).join(" ")} ${n}.`),
     ),
   );
 }
@@ -164,8 +203,8 @@ function longCard({ n }: CardInput): Element {
     {},
     h(
       "div",
-      { style: { display: "flex", flexDirection: "column", gap: 20, padding: 56, flex: 1 } },
-      h("h1", { style: { fontSize: 44, margin: 0 } }, `Long read ${n}`),
+      { style: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 20, padding: 56, flex: 1 } },
+      h("h1", { style: { fontSize: 44, fontWeight: 700, margin: 0 } }, `Long read ${n}`),
       h("p", { style: paragraph }, `${[...WORDS, ...WORDS, ...WORDS].slice(0, 110).join(" ")} ${n}.`),
       h("p", { style: paragraph }, `${WORDS.slice(0, 40).reverse().join(" ")}.`),
     ),
@@ -177,9 +216,9 @@ export function buildCard(name: CardName, input: CardInput): Element {
     case "text":
       return textCard(input);
     case "gradient":
-      return gradientCard(input.n, false);
+      return gradientCard(input.n);
     case "shadow":
-      return gradientCard(input.n, true);
+      return shadowCard(input.n);
     case "avatar":
       return avatarCard(input);
     case "svg":

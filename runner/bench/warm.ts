@@ -3,15 +3,20 @@
 // Every sample goes to samples.jsonl. After the measured rounds, a snapshot
 // pass renders every card once per engine with the same n (--snapshot-n) and
 // writes png/<engine>/<card>.png, so the fidelity pass compares identical input.
+//
+// Readiness is the engine port accepting a TCP connection; /info is read after
+// that only to check identity and record the version. Warm is not a cold
+// measurement, so the /info request may load the worker before warmup runs.
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { CardName } from "../../cards/index.ts";
+import { collectEnvironment } from "./environment.ts";
 import type { ResolvedEngine } from "./engines.ts";
 import { isPng, requestRender } from "./http.ts";
-import { startEngine, type RunningEngine } from "./process.ts";
+import { startEngine, verifyEngineInfo, type RunningEngine } from "./process.ts";
 import { createRequestCounter } from "./selection.ts";
-import type { WarmRunConfig, WarmSample } from "./types.ts";
+import type { EngineInfo, WarmRunConfig, WarmSample } from "./types.ts";
 
 const MAX_LOGGED_ERRORS = 20;
 
@@ -22,7 +27,8 @@ export interface WarmOptions {
   readonly warmupRounds: number;
   readonly runs: number;
   readonly snapshotN: number;
-  readonly readyTimeoutMs: number;
+  readonly listenTimeoutMs: number;
+  readonly listenPollMs: number;
   readonly requestTimeoutMs: number;
   readonly portFreeTimeoutMs: number;
 }
@@ -39,6 +45,8 @@ export async function runWarm(options: WarmOptions): Promise<void> {
   const samplesPath = path.join(options.outDir, "samples.jsonl");
   writeFileSync(samplesPath, "");
 
+  const environment = await collectEnvironment(options.engines);
+  const infos: EngineInfo[] = [];
   const nextN = createRequestCounter();
   const running = new Map<string, RunningEngine>();
   const snapshots: SnapshotPng[] = [];
@@ -63,13 +71,19 @@ export async function runWarm(options: WarmOptions): Promise<void> {
       const started = await startEngine(engine, {
         logDir: path.join(options.outDir, "logs"),
         logFileName: `${engine.id}.log`,
-        readyTimeoutMs: options.readyTimeoutMs,
+        listenTimeoutMs: options.listenTimeoutMs,
+        listenPollMs: options.listenPollMs,
         portFreeTimeoutMs: options.portFreeTimeoutMs,
       });
       running.set(engine.id, started);
+      const info = await verifyEngineInfo(engine, started.baseUrl, {
+        timeoutMs: options.listenTimeoutMs,
+        pollMs: options.listenPollMs,
+      });
+      infos.push(info);
       console.log(
-        `engine ${engine.id} ready on port ${engine.port} in ${started.readyMs.toFixed(1)} ms ` +
-          `(version ${started.info.version}, pid ${started.pid})`,
+        `engine ${engine.id} listening on port ${engine.port} in ${started.listenMs.toFixed(1)} ms ` +
+          `(version ${info.version}, pid ${started.pid})`,
       );
     }
 
@@ -167,6 +181,8 @@ export async function runWarm(options: WarmOptions): Promise<void> {
     cards: options.cards,
     engines: options.engines.map((engine) => engine.id),
     snapshotN: options.snapshotN,
+    environment,
+    infos,
   };
   writeFileSync(
     path.join(options.outDir, "run.json"),

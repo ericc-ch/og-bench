@@ -76,15 +76,26 @@ const OUT_FLAG: FlagSpec = {
   description: "Output directory, created if missing; relative paths resolve from the cwd",
 };
 
-const READY_TIMEOUT_FLAG: FlagSpec = {
-  name: "ready-timeout-ms",
+const LISTEN_TIMEOUT_FLAG: FlagSpec = {
+  name: "listen-timeout-ms",
   placeholder: "<ms>",
   kind: "integer",
   defaultValue: "30000",
   defaultText: "30000",
   min: 1,
   repeatable: false,
-  description: "How long to wait for /info before failing the engine start",
+  description: "How long to wait for the engine port to accept a TCP connection, and for post-render /info verification",
+};
+
+const LISTEN_POLL_FLAG: FlagSpec = {
+  name: "listen-poll-ms",
+  placeholder: "<ms>",
+  kind: "integer",
+  defaultValue: "10",
+  defaultText: "10",
+  min: 1,
+  repeatable: false,
+  description: "Interval between TCP connect attempts while waiting for the engine port",
 };
 
 const REQUEST_TIMEOUT_FLAG: FlagSpec = {
@@ -106,7 +117,7 @@ const PORT_FREE_TIMEOUT_FLAG: FlagSpec = {
   defaultText: "5000",
   min: 1,
   repeatable: false,
-  description: "How long to wait for an engine port to stop answering /info before starting",
+  description: "How long to wait for an engine port to stop accepting TCP connections before starting",
 };
 
 const WARM_COMMAND: CommandSpec = {
@@ -157,13 +168,15 @@ const WARM_COMMAND: CommandSpec = {
       description: "n for the snapshot pass that writes png/<engine>/<card>.png; every engine renders the same input",
     },
     OUT_FLAG,
-    READY_TIMEOUT_FLAG,
+    LISTEN_TIMEOUT_FLAG,
+    LISTEN_POLL_FLAG,
     REQUEST_TIMEOUT_FLAG,
     PORT_FREE_TIMEOUT_FLAG,
     COMMAND_OVERRIDE_FLAG,
     PORT_OVERRIDE_FLAG,
   ],
   notes: [
+    "Readiness is a TCP connect to the engine port; /info is read only to verify identity and record the version.",
     "For each card, engines are requested in an order rotated by round: round r starts at engine r.",
     "Every request gets a fresh n, unique for the whole run.",
     "Each request appends one JSON line to <out>/samples.jsonl, including failed requests.",
@@ -174,7 +187,7 @@ const WARM_COMMAND: CommandSpec = {
 
 const COLD_COMMAND: CommandSpec = {
   name: "cold",
-  summary: "Start a fresh engine per repeat, time /info readiness and the first render.",
+  summary: "Start a fresh engine per repeat, time TCP readiness and the first render.",
   usage: "cold [flags]",
   positionals: [],
   flags: [
@@ -200,22 +213,28 @@ const COLD_COMMAND: CommandSpec = {
       description: "Fresh engine processes per engine and card",
     },
     OUT_FLAG,
-    READY_TIMEOUT_FLAG,
+    LISTEN_TIMEOUT_FLAG,
+    LISTEN_POLL_FLAG,
     REQUEST_TIMEOUT_FLAG,
     PORT_FREE_TIMEOUT_FLAG,
     COMMAND_OVERRIDE_FLAG,
     PORT_OVERRIDE_FLAG,
   ],
   notes: [
-    "spawnToReadyMs runs from just before spawn to the complete /info body.",
-    "wallMs is the first /render after /info answered, including the body read.",
+    "Readiness is a TCP connect to the engine port, never /info, so the first request the worker sees is /render.",
+    "spawnToListenMs is diagnostic: just before spawn to the first successful TCP connect.",
+    "firstRenderWallMs is the headline cold metric: request sent to last PNG byte read.",
+    "setupMs comes from x-og-timing on that first render; workerd quantizes performance.now() to 1 ms.",
+    "/info is read after the first render only to verify engine identity, so it cannot warm the worker early.",
+    "Each repeat is a fresh engine process; repeats are interleaved across engines (repeat-major).",
+    "Local wrangler dev is not a Cloudflare edge cold start.",
     "Each attempt writes <out>/logs/<engine>-<card>-repeat<N>.log and appends to <out>/cold.json.",
   ],
 };
 
 const SIZE_COMMAND: CommandSpec = {
   name: "size",
-  summary: "Measure the wrangler dry-run bundle, raw and gzip -9, per file and total.",
+  summary: "Measure the wrangler dry-run bundle: raw bytes headline, gzip -9 secondary.",
   usage: "size [flags]",
   positionals: [],
   flags: [
@@ -234,10 +253,11 @@ const SIZE_COMMAND: CommandSpec = {
     PORT_OVERRIDE_FLAG,
   ],
   notes: [
-    "Runs `bunx wrangler deploy --dry-run --outdir <tmp>` in engines/<id>; the temp dir is removed afterwards.",
+    "Runs `bunx wrangler deploy --dry-run --outdir <tmp>` in the engine directory; the temp dir is removed afterwards.",
     "Counts only deployed files: README.md and *.map source maps in the outdir are excluded.",
+    "Raw bytes are the headline: Cloudflare limits an uncompressed worker to 64 MiB and has no compressed limit.",
     "Non-workerd engines are reported as skipped, never given a fake size.",
-    "gzip bytes use zlib level 9 on each emitted file.",
+    "gzip bytes are secondary: zlib level 9 on each emitted file.",
   ],
 };
 
@@ -251,15 +271,16 @@ const SUMMARIZE_COMMAND: CommandSpec = {
     "Percentile definition: nearest-rank. For n ascending values, rank = ceil(percentile / 100 * n), clamped to 1..n.",
     "p50 of 50 samples is rank 25; p95 of 50 samples is rank 48.",
     "Latency statistics use successful samples only; error samples are counted separately.",
-    "Reads samples.jsonl, cold.json and size.json when present; writes summary.json and summary.md into DIR.",
+    "Reads samples.jsonl, cold.json, size.json and fidelity/<engine>/fidelity.json when present; writes summary.json and summary.md into DIR.",
+    "Warm headline: client wall time per card (p50/p95/min/max) and, per engine, the geometric mean across cards of engine p50 / chromium p50.",
   ],
 };
 
 const COMMANDS: readonly CommandSpec[] = [WARM_COMMAND, COLD_COMMAND, SIZE_COMMAND, SUMMARIZE_COMMAND];
 
 const GLOBAL_NOTES: readonly string[] = [
-  "Engine ports: chromium 8800, tinybrowser 8801, takumi 8802, satori 8803, vercel-og 8804, cf-wasm-og 8805, next-og 8806.",
-  "Workerd engines start with `bunx wrangler dev --port <port>` in engines/<id>.",
+  "Engine ports: chromium 8800, tinybrowser 8801, takumi 8802, satori 8803, vercel-og 8804, cf-wasm-og 8805, next-og 8806, takumi-nocache 8807.",
+  "Workerd engines start with `bunx wrangler dev --port <port>` in their engine directory (engines/<id>).",
   "Assumption for chromium: engines/chromium/package.json has scripts.start, invoked as `bun run start`; it must listen on its port (the runner sets PORT in the child environment).",
   "Request overrides define an engine: `--engine-command-override <id>=<command>` plus `--engine-port-override <id>=<port>`; unknown ids run in the repository root.",
   "Engine processes run under `setsid` in their own process group and are stopped by PID; Ctrl-C stops every tracked engine.",
@@ -273,9 +294,13 @@ interface RunBase {
 }
 
 interface RunTimeouts {
-  readonly readyTimeoutMs: number;
   readonly requestTimeoutMs: number;
   readonly portFreeTimeoutMs: number;
+}
+
+interface RunListen {
+  readonly listenTimeoutMs: number;
+  readonly listenPollMs: number;
 }
 
 function buildRunBase(
@@ -298,9 +323,15 @@ function buildRunBase(
 
 function readTimeouts(values: ParsedValues): RunTimeouts {
   return {
-    readyTimeoutMs: requireInteger(values, "ready-timeout-ms"),
     requestTimeoutMs: requireInteger(values, "request-timeout-ms"),
     portFreeTimeoutMs: requireInteger(values, "port-free-timeout-ms"),
+  };
+}
+
+function readListen(values: ParsedValues): RunListen {
+  return {
+    listenTimeoutMs: requireInteger(values, "listen-timeout-ms"),
+    listenPollMs: requireInteger(values, "listen-poll-ms"),
   };
 }
 
@@ -333,6 +364,7 @@ async function main(argv: readonly string[]): Promise<number> {
       await runWarm({
         ...buildRunBase(parsed.values, "required"),
         ...readTimeouts(parsed.values),
+        ...readListen(parsed.values),
         cards: parseCardSelection(requiredList(parsed.values, "cards")),
         warmupRounds: requireInteger(parsed.values, "warmup"),
         runs: requireInteger(parsed.values, "runs"),
@@ -344,6 +376,7 @@ async function main(argv: readonly string[]): Promise<number> {
       await runCold({
         ...buildRunBase(parsed.values, "required"),
         ...readTimeouts(parsed.values),
+        ...readListen(parsed.values),
         cards: parseCardSelection(requiredList(parsed.values, "cards")),
         repeats: requireInteger(parsed.values, "repeats"),
       });

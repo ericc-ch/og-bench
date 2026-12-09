@@ -86,18 +86,29 @@ const STUB_COMMAND: CommandSpec = {
       description: "Return 500 on every n-th render; 0 disables failures",
     },
     {
-      name: "encode-ms-mode",
-      placeholder: "<null|number>",
+      name: "info-requires-render",
+      placeholder: "<true|false>",
       kind: "text",
-      defaultValue: "null",
-      defaultText: "null",
+      defaultValue: "false",
+      defaultText: "false",
       min: null,
       repeatable: false,
-      description: "Report encodeMs as null or as a random 1..3 ms number",
+      description: "Answer /info with 503 until the first /render, to prove readiness never calls /info",
+    },
+    {
+      name: "timing-shape",
+      placeholder: "<current|legacy>",
+      kind: "text",
+      defaultValue: "current",
+      defaultText: "current",
+      min: null,
+      repeatable: false,
+      description: 'JSON shape for x-og-timing: "current" is {setupMs, renderMs}; "legacy" adds encodeMs to prove the runner rejects it',
     },
   ],
   notes: [
     "GET /render accepts the six card names from cards/index.ts and an integer n; anything else is 400.",
+    "x-og-timing is {setupMs, renderMs}; --timing-shape legacy adds encodeMs so the runner records a sample error.",
     "GET /info answers { engine: <name>, version: \"0.0.0-stub\" }.",
     "SIGTERM and SIGINT stop the server and exit 0.",
   ],
@@ -125,14 +136,19 @@ function main(): void {
   }
   const setupMsParameter = optionalInteger(parsed.values, "setup-ms")!;
   const errorEvery = optionalInteger(parsed.values, "error-every")!;
-  const encodeMsMode = optionalText(parsed.values, "encode-ms-mode")!;
-  if (encodeMsMode !== "null" && encodeMsMode !== "number") {
-    throw new UsageError('--encode-ms-mode must be "null" or "number"');
+  const infoRequiresRender = optionalText(parsed.values, "info-requires-render")!;
+  if (infoRequiresRender !== "true" && infoRequiresRender !== "false") {
+    throw new UsageError('--info-requires-render must be "true" or "false"');
+  }
+  const timingShape = optionalText(parsed.values, "timing-shape")!;
+  if (timingShape !== "current" && timingShape !== "legacy") {
+    throw new UsageError('--timing-shape must be "current" or "legacy"');
   }
 
   const png = Buffer.from(PNG_BASE64, "base64");
   let firstRender = true;
   let renderCount = 0;
+  let hasRendered = false;
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -144,6 +160,9 @@ function main(): void {
         return text(405, `stub engine supports GET only, got ${request.method}`);
       }
       if (url.pathname === "/info") {
+        if (infoRequiresRender === "true" && !hasRendered) {
+          return text(503, "stub: /info requires a successful /render first");
+        }
         return Response.json({ engine: name, version: "0.0.0-stub" });
       }
       if (url.pathname !== "/render") {
@@ -160,6 +179,7 @@ function main(): void {
       }
 
       renderCount += 1;
+      hasRendered = true;
       if (errorEvery > 0 && renderCount % errorEvery === 0) {
         return text(500, `stub induced failure on render ${renderCount}`);
       }
@@ -180,15 +200,17 @@ function main(): void {
       await Bun.sleep(simulatedRenderMs);
       const renderMs = performance.now() - renderStartedAt;
 
-      const encodeMs =
-        encodeMsMode === "number" ? Math.round((1 + Math.random() * 2) * 1000) / 1000 : null;
+      const timing =
+        timingShape === "legacy"
+          ? { setupMs, renderMs, encodeMs: Math.round((1 + Math.random() * 2) * 1000) / 1000 }
+          : { setupMs, renderMs };
 
       return new Response(png, {
         status: 200,
         headers: {
           "content-type": "image/png",
           "content-length": String(png.byteLength),
-          "x-og-timing": JSON.stringify({ setupMs, renderMs, encodeMs }),
+          "x-og-timing": JSON.stringify(timing),
           "x-og-cold": cold ? "true" : "false",
         },
       });

@@ -4,23 +4,19 @@ import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import satori, { init, type Font } from "satori/standalone";
 import { buildCard, CARD_HEIGHT, CARD_WIDTH, isCardName } from "../../../cards/index.ts";
 import avatarPng from "../../../assets/avatar.png";
-import geist from "../../../assets/Geist-Regular.ttf";
+import geistRegularTtf from "../../../assets/Geist-Regular.ttf";
+import geistBoldTtf from "../../../assets/Geist-Bold.ttf";
 import layoutWasm from "satori/yoga.wasm";
 import resvgWasm from "@resvg/resvg-wasm/index_bg.wasm";
 
 const ENGINE = "satori";
 const ENGINE_VERSION = "0.32.0";
 
-const FONT: Font = { name: "Geist", data: geist, weight: 400, style: "normal" };
-
-let avatarDataUrl: string | null = null;
-
-function getAvatarDataUrl(): string {
-  if (avatarDataUrl === null) {
-    avatarDataUrl = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
-  }
-  return avatarDataUrl;
-}
+const FONTS: Font[] = [
+  { name: "Geist", data: geistRegularTtf, weight: 400, style: "normal" },
+  { name: "Geist", data: geistBoldTtf, weight: 700, style: "normal" },
+];
+const AVATAR_DATA_URL = `data:image/png;base64,${toBase64(new Uint8Array(avatarPng))}`;
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -103,31 +99,27 @@ export default {
     await currentSetup.promise;
     const setupMs = currentSetup.startedHere ? performance.now() - setupStart : 0;
 
-    const element = buildCard(cardName, { n, avatarDataUrl: getAvatarDataUrl() });
-
     const renderStart = performance.now();
+    const element = buildCard(cardName, { n, avatarDataUrl: AVATAR_DATA_URL });
     const svg = await satori(element as unknown as Parameters<typeof satori>[0], {
       width: CARD_WIDTH,
       height: CARD_HEIGHT,
-      fonts: [FONT],
+      fonts: FONTS,
     });
     const resvg = new Resvg(svg, { fitTo: { mode: "original" } });
     const rendered = resvg.render();
-    const renderMs = performance.now() - renderStart;
-
-    const encodeStart = performance.now();
     // resvg-wasm copies the PNG into a fresh ArrayBuffer; the DOM BodyInit type
     // requires the narrower Uint8Array<ArrayBuffer>.
     const png = rendered.asPng() as Uint8Array<ArrayBuffer>;
     rendered.free();
     resvg.free();
-    const encodeMs = performance.now() - encodeStart;
+    const renderMs = performance.now() - renderStart;
 
     return new Response(png, {
       headers: {
         "content-type": "image/png",
         "cache-control": "no-store",
-        "x-og-timing": JSON.stringify({ setupMs, renderMs, encodeMs }),
+        "x-og-timing": JSON.stringify({ setupMs, renderMs }),
         "x-og-cold": String(currentSetup.startedHere),
       },
     });
