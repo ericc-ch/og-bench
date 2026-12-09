@@ -1,7 +1,8 @@
 // Warm latency: start every selected engine, warm up, then measure rounds with
 // the engine order rotated per round so no engine keeps a positional advantage.
-// Every sample goes to samples.jsonl; the last valid PNG per engine+card goes
-// to png/<engine>/<card>.png for the fidelity pass.
+// Every sample goes to samples.jsonl. After the measured rounds, a snapshot
+// pass renders every card once per engine with the same n (--snapshot-n) and
+// writes png/<engine>/<card>.png, so the fidelity pass compares identical input.
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,15 +21,15 @@ export interface WarmOptions {
   readonly cards: readonly CardName[];
   readonly warmupRounds: number;
   readonly runs: number;
+  readonly snapshotN: number;
   readonly readyTimeoutMs: number;
   readonly requestTimeoutMs: number;
   readonly portFreeTimeoutMs: number;
 }
 
-interface LastPng {
+interface SnapshotPng {
   readonly engine: string;
   readonly card: string;
-  readonly n: number;
   readonly png: Uint8Array;
 }
 
@@ -40,7 +41,8 @@ export async function runWarm(options: WarmOptions): Promise<void> {
 
   const nextN = createRequestCounter();
   const running = new Map<string, RunningEngine>();
-  const lastPng = new Map<string, LastPng>();
+  const snapshots: SnapshotPng[] = [];
+  let snapshotErrors = 0;
   const totalRounds = options.runs;
   let warmupErrors = 0;
   let measuredSamples = 0;
@@ -120,14 +122,6 @@ export async function runWarm(options: WarmOptions): Promise<void> {
             measuredErrors += 1;
             logError(`warm ${engine.id}/${card} round=${round} n=${n}`, result.error);
           }
-          if (result.status === 200 && result.png !== null && isPng(result.png)) {
-            lastPng.set(`${engine.id}/${card}`, {
-              engine: engine.id,
-              card,
-              n,
-              png: result.png,
-            });
-          }
         }
       }
       console.log(
@@ -135,20 +129,33 @@ export async function runWarm(options: WarmOptions): Promise<void> {
           `(${options.cards.length * options.engines.length} requests)`,
       );
     }
+
+    for (const card of options.cards) {
+      for (const engine of options.engines) {
+        const result = await requestRender(
+          running.get(engine.id)!.baseUrl,
+          card,
+          options.snapshotN,
+          options.requestTimeoutMs,
+        );
+        if (result.status === 200 && result.png !== null && isPng(result.png)) {
+          snapshots.push({ engine: engine.id, card, png: result.png });
+        } else {
+          snapshotErrors += 1;
+          logError(`snapshot ${engine.id}/${card} n=${options.snapshotN}`, result.error ?? `status ${result.status}`);
+        }
+      }
+    }
   } finally {
     for (const engine of [...running.values()].reverse()) {
       await engine.stop();
     }
   }
 
-  const pngManifest: Record<string, Record<string, number>> = {};
-  for (const entry of lastPng.values()) {
+  for (const entry of snapshots) {
     const directory = path.join(options.outDir, "png", entry.engine);
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, `${entry.card}.png`), entry.png);
-    const byCard = pngManifest[entry.engine] ?? {};
-    byCard[entry.card] = entry.n;
-    pngManifest[entry.engine] = byCard;
   }
 
   const config: WarmRunConfig = {
@@ -159,7 +166,7 @@ export async function runWarm(options: WarmOptions): Promise<void> {
     runs: options.runs,
     cards: options.cards,
     engines: options.engines.map((engine) => engine.id),
-    pngManifest,
+    snapshotN: options.snapshotN,
   };
   writeFileSync(
     path.join(options.outDir, "run.json"),
@@ -168,7 +175,7 @@ export async function runWarm(options: WarmOptions): Promise<void> {
 
   console.log(
     `warm finished: ${measuredSamples} samples (${measuredErrors} errors), ` +
-      `${warmupErrors} warmup errors, ${lastPng.size} PNGs saved`,
+      `${warmupErrors} warmup errors, ${snapshots.length} snapshot PNGs saved (${snapshotErrors} errors)`,
   );
   console.log(`samples: ${samplesPath}`);
 }

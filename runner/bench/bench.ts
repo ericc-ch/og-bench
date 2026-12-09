@@ -146,6 +146,16 @@ const WARM_COMMAND: CommandSpec = {
       repeatable: false,
       description: "Measured rounds; each round requests every card from every engine",
     },
+    {
+      name: "snapshot-n",
+      placeholder: "<n>",
+      kind: "integer",
+      defaultValue: "7",
+      defaultText: "7",
+      min: 0,
+      repeatable: false,
+      description: "n for the snapshot pass that writes png/<engine>/<card>.png; every engine renders the same input",
+    },
     OUT_FLAG,
     READY_TIMEOUT_FLAG,
     REQUEST_TIMEOUT_FLAG,
@@ -157,7 +167,7 @@ const WARM_COMMAND: CommandSpec = {
     "For each card, engines are requested in an order rotated by round: round r starts at engine r.",
     "Every request gets a fresh n, unique for the whole run.",
     "Each request appends one JSON line to <out>/samples.jsonl, including failed requests.",
-    "The last valid PNG per engine and card is written to <out>/png/<engine>/<card>.png; run.json stores the n.",
+    "After the measured rounds, a snapshot pass renders every card on every engine with --snapshot-n and writes <out>/png/<engine>/<card>.png.",
     "Engine stdout and stderr go to <out>/logs/<engine>.log; engines are stopped by PID process group at the end.",
   ],
 };
@@ -225,6 +235,7 @@ const SIZE_COMMAND: CommandSpec = {
   ],
   notes: [
     "Runs `bunx wrangler deploy --dry-run --outdir <tmp>` in engines/<id>; the temp dir is removed afterwards.",
+    "Counts only deployed files: README.md and *.map source maps in the outdir are excluded.",
     "Non-workerd engines are reported as skipped, never given a fake size.",
     "gzip bytes use zlib level 9 on each emitted file.",
   ],
@@ -325,6 +336,7 @@ async function main(argv: readonly string[]): Promise<number> {
         cards: parseCardSelection(requiredList(parsed.values, "cards")),
         warmupRounds: requireInteger(parsed.values, "warmup"),
         runs: requireInteger(parsed.values, "runs"),
+        snapshotN: requireInteger(parsed.values, "snapshot-n"),
       });
       return 0;
     }

@@ -78,7 +78,9 @@ async function measureEngine(engine: ResolvedEngine, timeoutMs: number): Promise
       );
     }
 
-    const files = listFilesRecursively(outdir).map((absolutePath) => {
+    const files = listFilesRecursively(outdir)
+      .filter((absolutePath) => isDeployedFile(path.relative(outdir, absolutePath)))
+      .map((absolutePath) => {
       const relativePath = path.relative(outdir, absolutePath);
       const data = readFileSync(absolutePath);
       return {
@@ -160,4 +162,11 @@ function shellQuote(value: string): string {
 function tail(text: string): string {
   const trimmed = text.trimEnd();
   return trimmed.length > 2000 ? `...${trimmed.slice(-2000)}` : trimmed;
+}
+
+// Wrangler's dry-run outdir also holds a README.md it writes for the reader and
+// worker.js.map source maps, which upload only with upload_source_maps and never
+// count toward the script size limit.
+function isDeployedFile(relativePath: string): boolean {
+  return relativePath !== "README.md" && !relativePath.endsWith(".map");
 }

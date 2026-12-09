@@ -89,5 +89,5 @@ export interface WarmRunConfig {
   readonly runs: number;
   readonly cards: readonly string[];
   readonly engines: readonly string[];
-  readonly pngManifest: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly snapshotN: number;
 }

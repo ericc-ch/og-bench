@@ -55,7 +55,7 @@ Before spawning, the runner waits for the port to stop answering `/info`.
 `warm` writes, under `--out`:
 
 - `samples.jsonl`: one JSON object per request (including failed requests).
-- `png/<engine>/<card>.png`: the last valid PNG for that pair.
+- `png/<engine>/<card>.png`: the snapshot render with `--snapshot-n`, identical input on every engine so fidelity compares like with like.
 - `run.json`: run config plus the `n` used for each saved PNG.
 - `logs/<engine>.log`: engine stdout and stderr.
 
