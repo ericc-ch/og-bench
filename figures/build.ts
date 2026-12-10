@@ -509,7 +509,7 @@ function fidelityOverview(summary: Summary, run: string, theme: Theme): string {
     .join("");
   return frame(
     "Pixels that differ from Chromium",
-    "Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. Darker is further from Chromium. @vercel/og 1.0.1 (Satori 0.29) matches Satori 0.32 on every card.",
+    `Share of the 1200×630 pixels that pixelmatch (threshold 0.1, anti-aliasing counted) flags against Chromium's render of the same card. ${theme === "dark" ? "Brighter" : "Darker"} cells are further from Chromium. @vercel/og 1.0.1 (Satori 0.29) matches Satori 0.32 on every card.`,
     `<table class="heat"><thead>${head}</thead><tbody>${body}</tbody></table>`,
     sourceNote(summary, run, ""),
   );
